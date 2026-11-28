@@ -15,7 +15,7 @@ The notebook route (`docs/colab.md`) still works; this is the scripted route.
 
     .venv/Scripts/python scripts/make_colab_bundle.py
     .venv/Scripts/python scripts/make_colab_bundle.py --delta --base-index BASE/events/index.json \
-        --data-dir F:\BeatSaberMakerData --out-dir F:\BeatSaberMakerData\upload
+        --data-dir G:\BeatSaberMakerData --out-dir G:\BeatSaberMakerData\upload
 
 The delta holds all of `events/` and the features of maps absent from the base index. It does not
 hold `dataset_stats.json`: the code zip is its only source (tracked at HEAD, bundled by the first command).

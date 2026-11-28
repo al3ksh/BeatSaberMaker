@@ -14,7 +14,7 @@ Commit your changes, then run:
     .venv/Scripts/python scripts/make_colab_bundle.py [--out PATH]
 
 It packs `src/`, `pyproject.toml`, `dataset_stats.json` and `playability.toml` as tracked at `HEAD`
-(default output `F:\BeatSaberMakerData\upload\bsmaker-code.zip`), adds `BUNDLE_COMMIT.txt` and prints the
+(default output `G:\BeatSaberMakerData\upload\bsmaker-code.zip`), adds `BUNDLE_COMMIT.txt` and prints the
 path, size and commit. It refuses to run if `src/` has uncommitted changes.
 
 ## Running
@@ -30,8 +30,8 @@ skipped only if the `.done` marker exists; an interrupted unpack is removed and 
 
 Download from `MyDrive/BeatSaberMaker/checkpoints/` and place them at:
 
-- `F:\BeatSaberMakerData\checkpoints\timing\best.pt`
-- `F:\BeatSaberMakerData\checkpoints\pattern\best.pt`
+- `G:\BeatSaberMakerData\checkpoints\timing\best.pt`
+- `G:\BeatSaberMakerData\checkpoints\pattern\best.pt`
 
 Before downloading checkpoints or closing the runtime, run the last cell (`drive.flush_and_unmount()`) so
 buffered writes reach Drive.

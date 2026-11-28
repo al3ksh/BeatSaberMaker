@@ -11,7 +11,7 @@ from pathlib import Path
 
 PATHS = ["src", "pyproject.toml", "dataset_stats.json", "layer_stats.json",
          "playability.toml"]
-DEFAULT_OUT = Path(r"F:\BeatSaberMakerData\upload\bsmaker-code.zip")
+DEFAULT_OUT = Path(r"G:\BeatSaberMakerData\upload\bsmaker-code.zip")
 
 
 def _git(repo: Path, *args: str) -> bytes:
