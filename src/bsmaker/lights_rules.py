@@ -12,6 +12,7 @@ from collections.abc import Sequence
 
 import numpy as np
 
+from bsmaker.audio.beats import felt_beat_s
 from bsmaker.data.align import onset_envelope
 from bsmaker.formats.events import FRAMES_PER_SECOND
 from bsmaker.formats.model import LightEvent, Note
@@ -34,7 +35,7 @@ def rule_lights(mel: np.ndarray, notes: Sequence[Note], bpm: float, offset_s: fl
     if level <= 0 or bpm <= 0 or duration_s <= 0:
         return []
     level = min(level, 3)
-    beat_s = 60.0 / bpm
+    beat_s = felt_beat_s(bpm)  # half rate above MAX_FELT_BPM, so flashes do not turn into strobing
     rng = random.Random(seed)
     first_colour = rng.randrange(2)
 

@@ -107,3 +107,13 @@ def test_all_results_pass_wall_ok_property():
         for level in (2, 3):
             for o in gameplay_obstacles(notes, bpm, 200, level, seed):
                 assert wall_ok(o, notes)
+
+
+def test_very_fast_tempo_keeps_wall_lengths_playable():
+    notes = side_notes(300)
+    fast = gameplay_obstacles(notes, 260.0, 300, 3, 3)
+    half = gameplay_obstacles(notes, 130.0, 300, 3, 3)
+    assert fast and [(o.time_s, o.duration_s, o.x) for o in fast] == [(o.time_s, o.duration_s, o.x) for o in half]
+    for o in fast:  # the map's beats are still the song's
+        assert abs(o.duration_beats - o.duration_s * 260 / 60) < 1e-9
+        assert abs(o.beat - o.time_s * 260 / 60) < 1e-9

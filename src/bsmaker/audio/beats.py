@@ -15,6 +15,7 @@ ENV_FPS = SAMPLE_RATE / ENV_HOP
 MIN_AUDIO_S = 30.0
 BPM_SEARCH_REL = 0.03  # search seed tempo +-3%
 BPM_STEP_REL = 0.0001  # in steps of 0.01% of the seed
+BPM_COARSE_STEP_REL = 0.0003  # first pass; its best is then refined at BPM_STEP_REL
 COARSE_PHASE_S = 0.010
 FINE_PHASE_S = 0.001
 SEG_PHASE_S = 0.005
@@ -24,6 +25,21 @@ MAX_SEGMENT_DEV_S = 0.030
 # Lag of the onset-strength envelope behind the true beat: the median
 # measured on 80 validation songs.
 ENV_LAG_S = 0.030
+
+# librosa's seed tempo is often 2/3 or 1/2 of the mappers' one. Thresholds tuned on 100 val songs
+# with one constant tempo.
+SEED_RATIOS = (2 / 3, 1.0, 1.5)  # no 0.5: a half tempo often has a higher comb mean than the true one
+CANDIDATE_BPM = (60.0, 345.0)
+# A tempo in a 2:3 relation to the true one is about as strong at thirds of its beat as on it.
+ALIAS_THIRD_RATIO = 0.5
+# Double a slow tempo when the middle of its beat carries onsets too. Above this BPM a half tempo
+# looks like a true one with strong off-beats, so it is left alone.
+DOUBLE_BELOW_BPM = 100.0
+DOUBLE_MIN_MID_RATIO = 0.3
+MAX_SEGMENT_DEV_BEATS = 0.08  # tighter than MAX_SEGMENT_DEV_S above 160 BPM
+# A tempo other than the seed's must peak on the beat in every part of the song, not only on average.
+MIN_MOVED_SEG_CONTRAST = 1.2
+MAX_FELT_BPM = 220.0  # above this, rules that count beats (lights, walls, bars) count every other one
 
 # Snapping of predicted events (tuned on 80 val songs: F1@10 ms 0.458 -> 0.629, F1@25 ms -0.003).
 SNAP_DIVISIONS = (4, 3)  # per beat, coarse first; human notes: 71-82% on 1/4, ~2-3% on 1/3
@@ -97,6 +113,87 @@ def onset_envelope(audio: np.ndarray) -> tuple[np.ndarray, float]:
     return np.asarray(env, dtype=np.float32), ENV_HOP / SAMPLE_RATE
 
 
+@dataclass(frozen=True)
+class _Tempo:
+    bpm: float
+    phase: float  # of the envelope, ENV_LAG_S not yet removed
+    score: float
+
+
+def _best_bpm(env: np.ndarray, bpms: np.ndarray) -> float:
+    best_score, best = -np.inf, float(bpms[len(bpms) // 2])
+    for bpm in bpms:
+        ph = np.arange(0.0, 60.0 / bpm, COARSE_PHASE_S)
+        s = _comb_scores(env, bpm, ph, len(env)).max()
+        if s > best_score:
+            best_score, best = float(s), float(bpm)
+    return best
+
+
+def _fit_tempo(env: np.ndarray, center: float, search_rel: float) -> _Tempo:
+    """Best comb within center +- search_rel."""
+    k = round(search_rel / BPM_COARSE_STEP_REL)
+    bpm = _best_bpm(env, center * (1 + BPM_COARSE_STEP_REL * np.arange(-k, k + 1)))
+    k = round(BPM_COARSE_STEP_REL / BPM_STEP_REL)
+    bpm = _best_bpm(env, bpm * (1 + BPM_STEP_REL * np.arange(-k, k + 1)))
+    phases = np.arange(0.0, 60.0 / bpm, FINE_PHASE_S)
+    scores = _comb_scores(env, bpm, phases, len(env))
+    i = int(np.argmax(scores))
+    return _Tempo(bpm, float(phases[i]), float(scores[i]))
+
+
+def _segments(env: np.ndarray, period: float) -> list[np.ndarray]:
+    ks = np.arange(int(len(env) / ENV_FPS / period) - 1)
+    return [ks[q * len(ks) // N_SEGMENTS:(q + 1) * len(ks) // N_SEGMENTS] for q in range(N_SEGMENTS)]
+
+
+def _strength_ratio(env: np.ndarray, mean: float, t: _Tempo, ks: np.ndarray, fractions: tuple[float, ...]) -> float:
+    """Onset strength above the mean at these fractions of a beat, relative to that on the beat."""
+    period = 60.0 / t.bpm
+    phases = (t.phase + period * np.array((0.0, *fractions))) % period
+    v = _comb_scores_ks(env, period, phases, ks) - mean
+    return float(v[1:].mean() / v[0]) if v[0] > 0 else 0.0
+
+
+def _is_steady(env: np.ndarray, mean: float, t: _Tempo, moved: bool = False) -> bool:
+    """Onsets clearly peak on the beat and every part of the song agrees on the phase."""
+    period = 60.0 / t.bpm
+    seg_phases = np.arange(0.0, period, SEG_PHASE_S)
+    segdev = 0.0
+    weakest = np.inf
+    for ks in _segments(env, period):
+        scores = _comb_scores_ks(env, period, seg_phases, ks)
+        sp = float(seg_phases[int(np.argmax(scores))])
+        weakest = min(weakest, float(scores.max()) / mean)
+        segdev = max(segdev, abs(_circ(_circ(sp - t.phase, period), period / 2)))
+    tolerance = min(MAX_SEGMENT_DEV_S, MAX_SEGMENT_DEV_BEATS * period)
+    if moved and weakest < MIN_MOVED_SEG_CONTRAST:
+        return False
+    return t.score / mean >= MIN_CONTRAST and segdev <= tolerance
+
+
+def _pick_tempo(env: np.ndarray, mean: float, seed: float) -> tuple[_Tempo, bool]:
+    """Best tempo among multiples of the seed, and whether it is steady."""
+    lo, hi = CANDIDATE_BPM
+    bpms = [seed * r for r in SEED_RATIOS if r == 1.0 or lo <= seed * r <= hi]
+    fits = [_fit_tempo(env, b, BPM_SEARCH_REL) for b in bpms]
+    plain = [
+        f for f in fits
+        if _strength_ratio(env, mean, f, np.concatenate(_segments(env, 60.0 / f.bpm)), (1 / 3, 2 / 3))
+        <= ALIAS_THIRD_RATIO
+    ]
+    seed_fit = fits[bpms.index(seed)]
+    best = max(plain or fits, key=lambda f: f.score)
+    if best.bpm < DOUBLE_BELOW_BPM:
+        period = 60.0 / best.bpm
+        mid = np.median([_strength_ratio(env, mean, best, ks, (0.5,)) for ks in _segments(env, period)])
+        if mid >= DOUBLE_MIN_MID_RATIO:
+            double = _fit_tempo(env, 2 * best.bpm, BPM_COARSE_STEP_REL)
+            if _is_steady(env, mean, double, moved=True):
+                return double, True
+    return best, _is_steady(env, mean, best, moved=best is not seed_fit)
+
+
 def detect_grid(audio: np.ndarray) -> Grid:
     """Comb-filter fit of one constant BPM and phase to the onset envelope."""
     import librosa
@@ -116,35 +213,13 @@ def detect_grid(audio: np.ndarray) -> Grid:
     if not mean > 1e-9:
         return _unsteady(seed)
 
-    n = len(env)
-    rel = np.arange(-BPM_SEARCH_REL, BPM_SEARCH_REL + 1e-12, BPM_STEP_REL)
-    best_score, best_bpm = -np.inf, seed
-    for bpm in seed * (1 + rel):
-        period = 60.0 / bpm
-        ph = np.arange(0.0, period, COARSE_PHASE_S)
-        s = _comb_scores(env, bpm, ph, n).max()
-        if s > best_score:
-            best_score, best_bpm = float(s), float(bpm)
-    period = 60.0 / best_bpm
-    phases = np.arange(0.0, period, FINE_PHASE_S)
-    scores = _comb_scores(env, best_bpm, phases, n)
-    phase = float(phases[int(np.argmax(scores))])
-    contrast = float(scores.max()) / mean
-
-    ks_all = np.arange(int(n / ENV_FPS / period) - 1)
-    segdev = 0.0
-    seg_phases = np.arange(0.0, period, SEG_PHASE_S)
-    for q in range(N_SEGMENTS):
-        ks = ks_all[q * len(ks_all) // N_SEGMENTS:(q + 1) * len(ks_all) // N_SEGMENTS]
-        sp = float(seg_phases[int(np.argmax(_comb_scores_ks(env, period, seg_phases, ks)))])
-        segdev = max(segdev, abs(_circ(_circ(sp - phase, period), period / 2)))
-
-    offset = (phase - ENV_LAG_S) % period
-    if not all(np.isfinite([best_bpm, contrast, segdev, offset])):
+    best, steady = _pick_tempo(env, mean, seed)
+    offset = (best.phase - ENV_LAG_S) % (60.0 / best.bpm)
+    if not all(np.isfinite([best.bpm, best.score, offset])):
         return _unsteady(seed)
-    if contrast >= MIN_CONTRAST and segdev <= MAX_SEGMENT_DEV_S:
-        return Grid(best_bpm, float(offset), True)
-    return _unsteady(best_bpm)
+    if steady:
+        return Grid(best.bpm, float(offset), True)
+    return _unsteady(best.bpm)
 
 
 def align_grid(grid: Grid, event_times_s: np.ndarray) -> Grid:
@@ -199,6 +274,11 @@ def snap_times(times_s: np.ndarray, grid: Grid, max_shift_s: float = SNAP_MAX_SH
             out[i] = best
         prev = out[i]
     return out
+
+
+def felt_beat_s(bpm: float) -> float:
+    """Length of the beat a listener counts: the song's beat, or two of them at very high BPM."""
+    return 60.0 / bpm * (2 if bpm > MAX_FELT_BPM else 1)
 
 
 def to_beats(times_s: np.ndarray, bpm: float) -> np.ndarray:

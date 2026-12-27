@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from bsmaker.audio.beats import MAX_FELT_BPM
 from bsmaker.audio.decode import SAMPLE_RATE
 
 FEATURE_HOP = 512
@@ -269,6 +270,8 @@ def find_repeats(feats: np.ndarray, loud: np.ndarray, bar_s: float) -> BarRepeat
 
 def bar_repeats(audio: np.ndarray, bpm: float, offset_s: float = 0.0) -> BarRepeats:
     """Detect hierarchical audio phrase repeats directly from mono audio and steady BPM."""
+    if np.isfinite(bpm) and bpm > MAX_FELT_BPM:
+        bpm = bpm / 2  # bars of about a second hold too few events to be copied
     bar_s = BEATS_PER_BAR * 60.0 / float(bpm) if bpm > 0 and np.isfinite(bpm) else 0.0
     feats, loud = bar_features(audio, bpm, offset_s=offset_s)
     return find_repeats(feats, loud, bar_s)

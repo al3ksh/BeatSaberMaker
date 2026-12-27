@@ -94,3 +94,11 @@ def test_level_one_is_bars_only():
     assert not any(e.type == 4 for e in ev)
     # no lit-forever 'on' action (values 1 and 5) on the colour light types (speed events 12/13 use 1-7 as counts)
     assert not any(e.type in (0, 1, 2, 3, 4) and e.value in (1, 5) for e in ev)
+
+
+def test_very_fast_tempo_keeps_the_flash_rate_of_half_of_it():
+    mel = make_mel(31)
+    fast = rule_lights(mel, make_notes(31), 260.0, 0.3, 31.0, 3, 1)
+    half = rule_lights(mel, make_notes(31), 130.0, 0.3, 31.0, 3, 1)
+    assert [(e.time_s, e.type, e.value) for e in fast] == [(e.time_s, e.type, e.value) for e in half]
+    assert all(abs(e.beat - e.time_s * 260 / 60) < 1e-9 for e in fast)
