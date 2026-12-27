@@ -11,6 +11,7 @@ from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
 from itertools import accumulate
 
+from bsmaker.audio.beats import felt_beat_s
 from bsmaker.formats.model import Arc, Chain, Note, Obstacle
 from bsmaker.playability.layers import NoteIndex, ornament_points, wall_ok, wall_on_ornament
 
@@ -69,7 +70,8 @@ def gameplay_obstacles(notes: Sequence[Note], bpm: float, duration_s: float, lev
     lo, hi = START_MARGIN_S, duration_s - END_MARGIN_S
     if max_n < 1 or hi <= lo:
         return []
-    beat_s = 60.0 / bpm
+    beat_s = felt_beat_s(bpm)  # walls keep a playable length at very fast tempos
+    song_beats = round(beat_s * bpm / 60.0)  # map beats in one of those
     idx = NoteIndex(notes)
     points = ornament_points(arcs=arcs, chains=chains)
     times = idx.times
@@ -80,7 +82,7 @@ def gameplay_obstacles(notes: Sequence[Note], bpm: float, duration_s: float, lev
     def make(kind: str, s: float, beats: int) -> Obstacle:
         dur = beats * beat_s
         x, w, y, h = {"left": (0, 2, 0, 5), "right": (2, 2, 0, 5), "duck": (0, 4, 2, 3)}[kind]
-        return Obstacle(s, s * bpm / 60.0, dur, float(beats), x, y, w, h)
+        return Obstacle(s, s * bpm / 60.0, dur, float(beats * song_beats), x, y, w, h)
 
     pools: dict[str, list[tuple[float, int]]] = {"left": [], "right": [], "duck": []}
     for kind, cands in (("left", left), ("right", right), ("duck", ducks)):

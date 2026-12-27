@@ -550,6 +550,31 @@ def test_replay_patterns_exact_and_mirror_respect_budget_and_window_ok():
     assert saw_exact and saw_mirror
 
 
+def test_replayed_notes_keep_beat_and_time_together_when_a_bar_is_eight_beats():
+    # above MAX_FELT_BPM bar_repeats counts every other beat, so one of its bars holds 8 song beats
+    bpm = 240.0
+    bar_s = 2.0
+    n_bars = 40
+    notes: list[Note] = []
+    for k in range(n_bars):
+        t0 = k * bar_s
+        left = ((0, 1, 4), (1, 0, 7)) if k == 0 else ((1, 2, 0), (1, 0, 1))
+        notes.extend([
+            _note(t0 + 0.25, *left[0][:2], 0, left[0][2], bpm),
+            _note(t0 + 0.75, 2, 2, 1, 0, bpm),
+            _note(t0 + 1.25, *left[1][:2], 0, left[1][2], bpm),
+            _note(t0 + 1.75, 2, 0, 1, 1, bpm),
+        ])
+    repeats = _make_repeats(n_bars, bar_s, {j: 0 for j in range(8, n_bars)})
+    for j in range(8, n_bars):
+        repeats.sim[j, 0] = 0.95
+
+    out, replayed = replay_patterns(notes, repeats=repeats, bpm=bpm, mask_cfg=PlayabilityConfig(),
+                                    rng=random.Random(0))
+    assert replayed > 0
+    np.testing.assert_allclose([n.beat for n in out], [n.time_s * bpm / 60.0 for n in out], atol=1e-9)
+
+
 def test_replay_patterns_skips_flat_flip_sources_and_protects_dots():
     bpm = 120.0
     bar_s = 2.0
@@ -961,3 +986,13 @@ def test_replay_copied_dot_tail_on_pre_flow_key_never_breaks_final_flow_ok():
             pre_keys={(n.time_s, n.color) for n in pre_flow},
         )
         assert final_flow_ok(pre_flow, out, cfg)
+
+
+def test_plan_rhythm_merges_split_hits_when_given_the_grid():
+    from bsmaker.audio.beats import Grid
+
+    planned = np.array([1.0, 1.02, 1.5, 2.0, 2.05])
+    out, links = plan_rhythm(planned, None, None, Grid(120.0, 0.0, True))
+    np.testing.assert_allclose(out, [1.0, 1.5, 2.0])
+    assert links is None
+    np.testing.assert_allclose(plan_rhythm(planned, None, None)[0], planned)

@@ -49,3 +49,22 @@ def test_empty_bars_are_inside_the_event_span():
     inside = counts[np.searchsorted(edges, frames.min(), side="right") - 1:
                     np.searchsorted(edges, frames.max(), side="right")]
     assert (inside == 0).sum() >= 1
+
+
+def test_quiet_intro_is_not_silenced():
+    from bsmaker.audio.mel import FRAMES_PER_SECOND as fps
+    from bsmaker.models.timing import decode as d
+    n = int(60 * fps)
+    rng = np.random.default_rng(2)
+    probs = np.zeros(n, dtype=np.float32)
+    k = len(probs[::12])
+    probs[::12] = np.where(np.arange(k) % 3 == 0, 0.6, 0.1) + 0.3 * rng.random(k)  # every third is a clear hit
+    cut = int(16 * fps)
+    mel = -4.0 + 0.3 * rng.random((n, 8)).astype(np.float32)
+    mel[:cut] -= 2.0  # about 9 dB quieter
+    t = d.pick_events(probs, 150, mel=mel, bar_s=2.0) / fps
+    assert t[0] < 4.0
+    intro, rest = (t < 16).sum() / 14.5, (t >= 16).sum() / 44.0
+    assert intro > 0.4 * rest  # equally clear hits, only quieter
+    _, empty = d.density_weights(mel, d.bar_edges(60.0, 2.0))
+    assert not (empty[1:] & empty[:-1]).any()

@@ -8,6 +8,7 @@ import soundfile as sf
 import torch
 
 from bsmaker import generate as G
+from bsmaker.audio.beats import Grid
 from bsmaker.formats.events import to_events
 from bsmaker.formats.layer_tokens import WALL_VOCAB
 from bsmaker.formats.model import Bomb, Layers, Note, Obstacle
@@ -320,10 +321,12 @@ def make_layer_models(seed: int = 0) -> LayerModels:
 
 
 def test_all_layers_off_is_byte_identical_to_pre_change_output(models, tmp_path, monkeypatch):
-    # the golden predates F6 (loudness-aware doubles, double geometry prior): keep both off here
+    # the golden predates F6 (loudness-aware doubles, double geometry prior) and the column_clash
+    # rule: keep them off here
     from dataclasses import replace as _replace
     from bsmaker.models.pattern import sample as PS
     real_sample = G.sample_notes
+    old_mask = _replace(MASK, forbid_column_clash=False)
 
     def sample_pre_f6(*a, **kw):
         kw.setdefault("double_bias", _replace(PS.DEFAULT_DOUBLE_BIAS, loud=0.0))
@@ -333,14 +336,17 @@ def test_all_layers_off_is_byte_identical_to_pre_change_output(models, tmp_path,
     monkeypatch.setattr(G, "sample_notes", sample_pre_f6)
     monkeypatch.setattr(G, "plan_rhythm", lambda planned, *a, **kw: (planned, None))
     monkeypatch.setattr(G, "gate_audible", lambda t, *a, **kw: t)  # golden predates the audible gate
+    from bsmaker.models.timing import decode as TD
+    for name, value in (("DENSITY_ALPHA", 0.9), ("EMPTY_BAR_SHARE", 0.07), ("MAX_EMPTY_RUN", 10**6)):
+        monkeypatch.setattr(TD, name, value)  # the density settings of that time
     audio = write_audio(tmp_path / "My Song.wav")
-    res_default = _gen(models, audio, tmp_path / "out_default")
+    res_default = _gen(models, audio, tmp_path / "out_default", mask_cfg=old_mask)
     for name in ("Info.dat", "HardStandard.dat"):
         assert (res_default.folder / name).read_bytes() == (GOLDEN_GEN / name).read_bytes()
 
     lm = make_layer_models()
     res_off = _gen(
-        models, audio, tmp_path / "out_off",
+        models, audio, tmp_path / "out_off", mask_cfg=old_mask,
         ornaments=0, lights=0, environment="DefaultEnvironment",
         layer_models=lm, layer_stats=LAYER_STATS,
     )
@@ -696,3 +702,41 @@ def test_generate_places_no_notes_in_silent_lead_in_or_tail(models, tmp_path):
     notes = dat.get("_notes") or dat["colorNotes"]
     times = [(n.get("_time") if "_time" in n else n["b"]) * 60.0 / bpm for n in notes]
     assert times and min(times) >= 7.8 and max(times) <= 42.3
+
+
+def test_song_with_a_moving_beat_is_mapped_at_constant_tempo_and_moved_back(models, tmp_path, monkeypatch):
+    """Notes sit on the constant-tempo grid while the map is made, on the moving beat in the file."""
+    from bsmaker.audio.follow import Warp
+
+    audio = write_audio(tmp_path / "song.wav")
+    song_s = np.array([0.0, 20.0, 41.0])
+    warp = Warp(song_s, np.array([0.0, 21.0, 41.0]), 120.0)
+    grid = Grid(120.0, 0.0, True)
+    grids = iter([Grid(118.0, 0.0, False), grid])
+    monkeypatch.setattr(G, "detect_grid", lambda audio: next(grids))
+    monkeypatch.setattr(G, "follow_beat", lambda audio: warp)
+    monkeypatch.setattr(G, "settle", lambda w, events, g: w)
+    seen = []
+    real = G.sample_notes
+
+    def spy(pattern, planned, *a, **kw):
+        seen.append(np.array(planned))
+        return real(pattern, planned, *a, **kw)
+
+    monkeypatch.setattr(G, "sample_notes", spy)
+    res = _gen(models, audio, tmp_path / "out")
+    assert res.grid_steady and not any("no steady beat" in w for w in res.warnings)
+    written = np.array([n.time_s for n in read_map(res.folder).difficulties[0].notes])
+    planned = np.concatenate(seen)
+    assert np.abs(warp.to_flat(written)[:, None] - planned).min(axis=1).max() < 2e-3
+    assert np.abs(written[:, None] - planned).min(axis=1).max() > 0.02
+
+
+def test_moving_beat_that_does_not_flatten_falls_back(models, tmp_path, monkeypatch):
+    from bsmaker.audio.follow import Warp
+
+    clock = np.array([0.0, 41.0])
+    monkeypatch.setattr(G, "detect_grid", lambda audio: Grid(118.0, 0.0, False))
+    monkeypatch.setattr(G, "follow_beat", lambda audio: Warp(clock, clock, 120.0))
+    res = _gen(models, write_audio(tmp_path / "song.wav"), tmp_path / "out")
+    assert not res.grid_steady and any("no steady beat" in w for w in res.warnings)

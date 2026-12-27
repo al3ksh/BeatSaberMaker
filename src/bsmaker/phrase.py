@@ -11,7 +11,7 @@ import numpy as np
 import torch
 
 from bsmaker.audio.bar_similarity import BarRepeats
-from bsmaker.audio.beats import SNAP_MAX_SHIFT_S
+from bsmaker.audio.beats import SNAP_MAX_SHIFT_S, Grid, merge_close
 from bsmaker.audio.mel import FRAMES_PER_SECOND
 from bsmaker.formats.model import Note
 from bsmaker.formats.tokens import NONE_TOKEN, decode_token, encode_token
@@ -223,12 +223,20 @@ def plan_rhythm(
     planned: np.ndarray,
     timing_curve: TimingCurve | None,
     repeats: BarRepeats | None,
+    grid: Grid | None = None,
 ) -> tuple[np.ndarray, HandRhythmLinks | None]:
-    """Reuse onset rhythms on matching bars and build direction-free hand-presence links."""
+    """Reuse onset rhythms on matching bars and build direction-free hand-presence links.
+
+    With `grid`, events that end up almost together (also across a replayed bar's edge) are merged.
+    """
+    if grid is not None:
+        planned = merge_close(np.sort(np.asarray(planned, dtype=np.float64)), grid)
     if repeats is None or not np.isfinite(repeats.bar_s) or repeats.bar_s <= 0 or len(repeats.source) == 0:
         return np.sort(np.asarray(planned, dtype=np.float64)).copy(), None
 
     updated = repeat_rhythm(planned, timing_curve, repeats)
+    if grid is not None:
+        updated = merge_close(updated, grid)
     bar_s = float(repeats.bar_s)
     bar_events = _group_by_bar(updated, bar_s)
     n_active = sum(1 for ev in bar_events.values() if len(ev) >= MIN_BAR_EVENTS)
@@ -664,14 +672,13 @@ def replay_patterns(
 
         src_notes = orig_bars[i]
         dt = (j - i) * bar_s
-        dbeat = 4.0 * (j - i)
         prefer_mirror = rng.random() < MIRROR_SHARE
 
         for mirror in (prefer_mirror, not prefer_mirror):
             cand: list[Note] = []
             for n in src_notes:
                 t_new = min(max(n.time_s + dt, j_lo), j_hi_eps)
-                shifted = replace(n, time_s=t_new, beat=n.beat + dbeat)
+                shifted = replace(n, time_s=t_new, beat=t_new * bpm / 60.0)
                 out_n = mirror_note(shifted) if mirror else shifted
                 cand.append(out_n)
             cand.sort(key=flow_rules._order)

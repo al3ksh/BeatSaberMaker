@@ -1,7 +1,9 @@
 import numpy as np
 import pytest
 
-from bsmaker.audio.beats import Grid, align_grid, detect_grid, fit_grid, snap_times, to_beats
+from bsmaker.audio.bar_similarity import bar_repeats
+from bsmaker.audio.beats import (ENV_FPS, Grid, _fit_tempo, _is_steady, align_grid, detect_grid, felt_beat_s, fit_grid, merge_close,
+                                 snap_times, to_beats)
 from bsmaker.audio.decode import SAMPLE_RATE
 
 
@@ -284,3 +286,111 @@ def test_gate_audible_drops_notes_in_silence_and_on_last_frame():
     span = audible_span(loud)
     kept = gate_audible(np.array([0.5, 10.0, 29.9, 30.0]), span, 30.0)
     assert kept.tolist() == [0.5, 10.0]
+
+
+def _seed_tempo(monkeypatch, bpm):
+    """Make librosa's tracker report `bpm`, as it does when it locks onto a multiple of the tempo."""
+    import librosa
+
+    beats = np.arange(100) * 60.0 / bpm
+    monkeypatch.setattr(librosa.beat, "beat_track", lambda **kw: (np.array([bpm]), beats))
+
+
+@pytest.mark.parametrize("true, seed", [(174.0, 87.0), (180.0, 90.0), (174.0, 116.0), (150.0, 100.0)])
+def test_detect_grid_recovers_from_half_and_two_thirds_seed(monkeypatch, true, seed):
+    _seed_tempo(monkeypatch, seed)
+    g = detect_grid(_click_track(true, 0.25, 60))
+    assert g.steady
+    assert abs(g.bpm - true) < 0.5
+
+
+def test_detect_grid_keeps_true_tempo_with_weak_offbeats(monkeypatch):
+    _seed_tempo(monkeypatch, 128.0)
+    y = _click_track(128, 0.25, 60) + 0.3 * _click_track(128, 0.25 + 30 / 128, 60, seed=1)
+    g = detect_grid(y)
+    assert g.steady
+    assert abs(g.bpm - 128) < 0.5
+
+
+def test_detect_grid_keeps_slow_tempo_with_empty_offbeats(monkeypatch):
+    _seed_tempo(monkeypatch, 90.0)
+    g = detect_grid(_click_track(90, 0.25, 60))
+    assert g.steady
+    assert abs(g.bpm - 90) < 0.5
+
+
+def test_detect_grid_keeps_a_steady_seed_with_triplets(monkeypatch):
+    _seed_tempo(monkeypatch, 120.0)
+    y = _click_track(120, 0.25, 60)
+    for i in (1, 2):
+        y = y + 0.8 * _click_track(120, 0.25 + i / 6, 60, seed=i)
+    g = detect_grid(y)
+    assert g.steady
+    assert abs(g.bpm - 120) < 0.5
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_detect_grid_white_noise_never_steady(seed):
+    y = np.random.default_rng(seed).standard_normal(60 * SAMPLE_RATE).astype(np.float32)
+    assert not detect_grid(y).steady
+
+
+@pytest.mark.parametrize("first, second", [(100, 150), (150, 100), (128, 140), (174, 87 * 1.1)])
+def test_detect_grid_other_tempo_changes_not_steady(first, second):
+    y = np.concatenate([_click_track(first, 0.25, 30), _click_track(second, 0.25, 30)])
+    assert not detect_grid(y).steady
+
+
+@pytest.mark.parametrize("shift_s, steady", [(0.0, True), (0.025, False)])
+def test_fast_tempo_shifted_section_is_not_steady(shift_s, steady):
+    """At 300 BPM a 25 ms jump is an eighth of a beat, though under the 30 ms limit."""
+    period = 0.2
+    env = np.zeros(int(60 * ENV_FPS), dtype=np.float32)
+    frames = np.arange(len(env)) / ENV_FPS
+    for k in range(299):
+        t = 0.05 + k * period + (shift_s if 150 <= k < 224 else 0.0)
+        env += np.exp(-0.5 * ((frames - t) / 0.008) ** 2).astype(np.float32)
+    mean = float(env.mean())
+    tempo = _fit_tempo(env, 300.0, 0.0006)
+    assert abs(tempo.bpm - 300) < 0.3
+    assert _is_steady(env, mean, tempo) == steady
+
+
+def test_felt_beat_and_bars_at_very_high_tempo():
+    assert felt_beat_s(200.0) == pytest.approx(0.3)
+    assert felt_beat_s(260.0) == pytest.approx(120 / 260)
+    y = _click_track(130, 0.25, 40)
+    assert bar_repeats(y, 260.0).bar_s == pytest.approx(4 * 60 / 130)
+    assert bar_repeats(y, 200.0).bar_s == pytest.approx(4 * 60 / 200)
+
+
+def test_moved_tempo_needs_a_beat_in_every_part_of_the_song():
+    period = 0.5
+    env = np.full(int(60 * ENV_FPS), 0.1, dtype=np.float32)
+    frames = np.arange(len(env)) / ENV_FPS
+    for k in range(119):
+        height = 0.01 if k >= 90 else 1.0  # the last quarter barely marks the beat
+        env += (height * np.exp(-0.5 * ((frames - 0.05 - k * period) / 0.012) ** 2)).astype(np.float32)
+    mean = float(env.mean())
+    tempo = _fit_tempo(env, 120.0, 0.0006)
+    assert _is_steady(env, mean, tempo)
+    assert not _is_steady(env, mean, tempo, moved=True)
+
+
+def test_merge_close_keeps_the_event_on_the_grid():
+    g = Grid(130.0, 0.0, True)
+    beat = 60 / 130
+    t = np.array([beat, beat + 0.02, 2 * beat - 0.03, 2 * beat, 3 * beat, 3 * beat + beat / 6])
+    np.testing.assert_allclose(merge_close(t, g), [beat, 2 * beat, 3 * beat, 3 * beat + beat / 6])
+
+
+def test_merge_close_leaves_fast_quarter_beat_streams_alone():
+    g = Grid(250.0, 0.1, True)  # a quarter beat is 60 ms, under the merge limit
+    t = 0.1 + np.arange(40) * 0.06
+    np.testing.assert_allclose(merge_close(t, g), t)
+
+
+def test_merge_close_without_a_steady_grid_keeps_the_first():
+    g = Grid(120.0, 0.0, False)
+    np.testing.assert_allclose(merge_close(np.array([1.0, 1.03, 1.2]), g), [1.0, 1.2])
+    assert len(merge_close(np.array([]), g)) == 0

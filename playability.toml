@@ -8,6 +8,7 @@ min_hand_gap_per_cell_s = 0.02
 vision_gap_s = 0.12
 slider_gap_s = 0.0
 forbid_crossover = true
+forbid_column_clash = true
 rare_tokens_left = [75, 84, 88, 93, 97, 101, 102, 104, 106, 107]
 rare_tokens_right = [4, 8, 17, 20, 22, 24, 25, 26]
 
@@ -21,5 +22,6 @@ min_hand_gap_per_cell_s = 0.0
 vision_gap_s = 0.12
 slider_gap_s = 0.12
 forbid_crossover = false
+forbid_column_clash = false
 rare_tokens_left = []
 rare_tokens_right = []
