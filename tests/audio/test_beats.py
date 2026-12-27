@@ -352,3 +352,16 @@ def test_felt_beat_and_bars_at_very_high_tempo():
     y = _click_track(130, 0.25, 40)
     assert bar_repeats(y, 260.0).bar_s == pytest.approx(4 * 60 / 130)
     assert bar_repeats(y, 200.0).bar_s == pytest.approx(4 * 60 / 200)
+
+
+def test_moved_tempo_needs_a_beat_in_every_part_of_the_song():
+    period = 0.5
+    env = np.full(int(60 * ENV_FPS), 0.1, dtype=np.float32)
+    frames = np.arange(len(env)) / ENV_FPS
+    for k in range(119):
+        height = 0.01 if k >= 90 else 1.0  # the last quarter barely marks the beat
+        env += (height * np.exp(-0.5 * ((frames - 0.05 - k * period) / 0.012) ** 2)).astype(np.float32)
+    mean = float(env.mean())
+    tempo = _fit_tempo(env, 120.0, 0.0006)
+    assert _is_steady(env, mean, tempo)
+    assert not _is_steady(env, mean, tempo, moved=True)

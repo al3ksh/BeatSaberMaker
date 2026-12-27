@@ -132,10 +132,12 @@ def _best_bpm(env: np.ndarray, bpms: np.ndarray) -> float:
 
 def _fit_tempo(env: np.ndarray, center: float, search_rel: float) -> _Tempo:
     """Best comb within center +- search_rel."""
-    k = round(search_rel / BPM_COARSE_STEP_REL)
-    bpm = _best_bpm(env, center * (1 + BPM_COARSE_STEP_REL * np.arange(-k, k + 1)))
-    k = round(BPM_COARSE_STEP_REL / BPM_STEP_REL)
-    bpm = _best_bpm(env, bpm * (1 + BPM_STEP_REL * np.arange(-k, k + 1)))
+    # one lattice of BPM_STEP_REL steps: every third point first, then the neighbours of the best
+    rel = np.arange(-search_rel, search_rel + 1e-12, BPM_STEP_REL)
+    every = round(BPM_COARSE_STEP_REL / BPM_STEP_REL)
+    bpms = center * (1 + rel)
+    i = int(np.flatnonzero(bpms == _best_bpm(env, bpms[::every]))[0])
+    bpm = _best_bpm(env, bpms[max(0, i - every):i + every + 1])
     phases = np.arange(0.0, 60.0 / bpm, FINE_PHASE_S)
     scores = _comb_scores(env, bpm, phases, len(env))
     i = int(np.argmax(scores))
