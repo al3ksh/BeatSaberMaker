@@ -78,3 +78,12 @@ def test_settle_keeps_the_warp_with_few_events():
     clock = np.array([-20.0, 120.0])
     warp = Warp(clock, clock, 120.0)
     assert settle(warp, np.arange(5.0), Grid(120.0, 0.0, True)) is warp
+
+
+def test_flatten_with_nothing_to_do_keeps_the_audio():
+    clock = np.array([-20.0, 120.0])
+    t = np.arange(50 * SAMPLE_RATE) / SAMPLE_RATE  # longer than one block
+    audio = (0.5 * np.sin(2 * np.pi * 5000 * t)).astype(np.float32)
+    flat = Warp(clock, clock, 120.0).flatten(audio)
+    assert len(flat) == len(audio)
+    assert np.abs(flat - audio)[100:-100].max() < 0.01

@@ -32,6 +32,8 @@ N_PARTS = 8
 MAX_STRETCH = 1.15  # local; keeps every playability gap within 15% of the one that was checked
 EDGE_BEATS = 40  # the first and last tempo go on this far outside the tracked beats
 UPSAMPLE = 4
+BLOCK = 1 << 19
+MAX_AUDIO_S = 900.0  # memory grows with the length
 # `settle`: slow drift of the events against the 1/4-beat grid
 SETTLE_WINDOW_BEATS = 8
 SETTLE_HOP_BEATS = 4
@@ -60,8 +62,13 @@ class Warp:
         audio = np.asarray(audio, dtype=np.float32)
         n = int(self.to_flat(len(audio) / SAMPLE_RATE) * SAMPLE_RATE)
         fine = resample_poly(audio, UPSAMPLE, 1)  # plain interpolation would dull the treble
-        at = self.to_song(np.arange(n) / SAMPLE_RATE) * SAMPLE_RATE * UPSAMPLE
-        return np.interp(at, np.arange(len(fine)), fine).astype(np.float32)
+        out = np.empty(n, np.float32)
+        for a in range(0, n, BLOCK):  # in blocks, to keep the memory use low
+            b = min(a + BLOCK, n)
+            at = self.to_song(np.arange(a, b) / SAMPLE_RATE) * SAMPLE_RATE * UPSAMPLE
+            lo, hi = int(at[0]), int(at[-1]) + 2
+            out[a:b] = np.interp(at, np.arange(lo, min(hi, len(fine))), fine[lo:hi])
+        return out
 
 
 def _warp(song_s: np.ndarray, flat_s: np.ndarray, bpm: float) -> Warp | None:
@@ -134,7 +141,7 @@ def follow_beat(audio: np.ndarray) -> Warp | None:
     import librosa
 
     audio = np.asarray(audio, dtype=np.float32)
-    if len(audio) < MIN_AUDIO_S * SAMPLE_RATE:
+    if not MIN_AUDIO_S <= len(audio) / SAMPLE_RATE <= MAX_AUDIO_S:
         return None
     env, _ = onset_envelope(audio)
     if not float(np.ptp(env)) > 1e-9:
