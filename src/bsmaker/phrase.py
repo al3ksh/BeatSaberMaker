@@ -664,14 +664,13 @@ def replay_patterns(
 
         src_notes = orig_bars[i]
         dt = (j - i) * bar_s
-        dbeat = 4.0 * (j - i)
         prefer_mirror = rng.random() < MIRROR_SHARE
 
         for mirror in (prefer_mirror, not prefer_mirror):
             cand: list[Note] = []
             for n in src_notes:
                 t_new = min(max(n.time_s + dt, j_lo), j_hi_eps)
-                shifted = replace(n, time_s=t_new, beat=n.beat + dbeat)
+                shifted = replace(n, time_s=t_new, beat=t_new * bpm / 60.0)
                 out_n = mirror_note(shifted) if mirror else shifted
                 cand.append(out_n)
             cand.sort(key=flow_rules._order)
