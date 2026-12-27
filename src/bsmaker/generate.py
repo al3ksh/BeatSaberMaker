@@ -321,6 +321,7 @@ def _constant_tempo(
     warp = follow_beat(audio)
     if warp is None:
         return None
+    _check_cancel(is_cancelled)
     flat = warp.flatten(audio)
     grid = detect_grid(flat)
     if not grid.steady:
@@ -328,6 +329,7 @@ def _constant_tempo(
     _check_cancel(is_cancelled)
     # The model's events sit closer to the real hits than the tracked beats do.
     events = predict_events(timing, log_mel(flat), nps, styles, device, bar_s=4 * 60.0 / grid.bpm)
+    _check_cancel(is_cancelled)
     settled = settle(warp, events, grid)
     if settled is not warp:
         better = settled.flatten(audio)
@@ -354,6 +356,7 @@ def _to_song_time(lv: _BuiltLevel, warp: Warp, bpm: float) -> None:
                 tail_time_s=at(a.tail_time_s), tail_beat=beat(a.tail_time_s))
         for a in slides
     ] for slides in (lv.arcs, lv.chains))
+    lv.measured_nps = _measured_nps(lv.notes)
 
 
 def generate_map(

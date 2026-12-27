@@ -87,3 +87,13 @@ def test_flatten_with_nothing_to_do_keeps_the_audio():
     flat = Warp(clock, clock, 120.0).flatten(audio)
     assert len(flat) == len(audio)
     assert np.abs(flat - audio)[100:-100].max() < 0.01
+
+
+def test_song_times_are_never_negative():
+    rng = np.random.default_rng(0)
+    for _ in range(300):
+        first, beat = rng.uniform(-0.03, 0.0), rng.uniform(0.4, 0.6)
+        song = np.r_[first - 20 * beat, first, first + beat * rng.uniform(0.95, 1.05), 100.0]
+        flat = np.r_[-20 * beat, 0.0, beat, 100.0]
+        warp = Warp(song, flat - np.interp(0.0, song, flat), 60 / beat)
+        assert warp.to_song(0.0) >= 0.0

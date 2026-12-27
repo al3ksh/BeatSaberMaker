@@ -50,7 +50,8 @@ class Warp:
     bpm: float  # of the flat version
 
     def to_song(self, t):
-        return np.interp(t, self.flat_s, self.song_s)
+        # Rounding can give -1e-18 for the very start, which no map may contain.
+        return np.maximum(np.interp(t, self.flat_s, self.song_s), 0.0)
 
     def to_flat(self, t):
         return np.interp(t, self.song_s, self.flat_s)
@@ -197,4 +198,4 @@ def settle(warp: Warp, events_flat_s: np.ndarray, grid: Grid) -> Warp:
     drift = np.unwrap(phases[path[::-1]], period=quarter)
     flat = np.union1d(warp.flat_s, centres)
     moved = flat - np.interp(flat, centres, drift)
-    return _warp(warp.to_song(flat), moved, warp.bpm) or warp
+    return _warp(np.interp(flat, warp.flat_s, warp.song_s), moved, warp.bpm) or warp
