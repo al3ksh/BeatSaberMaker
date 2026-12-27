@@ -320,10 +320,12 @@ def make_layer_models(seed: int = 0) -> LayerModels:
 
 
 def test_all_layers_off_is_byte_identical_to_pre_change_output(models, tmp_path, monkeypatch):
-    # the golden predates F6 (loudness-aware doubles, double geometry prior): keep both off here
+    # the golden predates F6 (loudness-aware doubles, double geometry prior) and the column_clash
+    # rule: keep them off here
     from dataclasses import replace as _replace
     from bsmaker.models.pattern import sample as PS
     real_sample = G.sample_notes
+    old_mask = _replace(MASK, forbid_column_clash=False)
 
     def sample_pre_f6(*a, **kw):
         kw.setdefault("double_bias", _replace(PS.DEFAULT_DOUBLE_BIAS, loud=0.0))
@@ -334,13 +336,13 @@ def test_all_layers_off_is_byte_identical_to_pre_change_output(models, tmp_path,
     monkeypatch.setattr(G, "plan_rhythm", lambda planned, *a, **kw: (planned, None))
     monkeypatch.setattr(G, "gate_audible", lambda t, *a, **kw: t)  # golden predates the audible gate
     audio = write_audio(tmp_path / "My Song.wav")
-    res_default = _gen(models, audio, tmp_path / "out_default")
+    res_default = _gen(models, audio, tmp_path / "out_default", mask_cfg=old_mask)
     for name in ("Info.dat", "HardStandard.dat"):
         assert (res_default.folder / name).read_bytes() == (GOLDEN_GEN / name).read_bytes()
 
     lm = make_layer_models()
     res_off = _gen(
-        models, audio, tmp_path / "out_off",
+        models, audio, tmp_path / "out_off", mask_cfg=old_mask,
         ornaments=0, lights=0, environment="DefaultEnvironment",
         layer_models=lm, layer_stats=LAYER_STATS,
     )
