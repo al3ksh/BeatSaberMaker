@@ -16,6 +16,7 @@ _DECODED = [(0, 0, 8)] + [decode_token(t) for t in range(1, VOCAB_SIZE)]
 _X = [d[0] for d in _DECODED]
 _Y = [d[1] for d in _DECODED]
 _ANGLE = [direction_angle(d[2]) for d in _DECODED]
+_VERTICAL = (90, 270)  # straight up, straight down
 
 class _Ctx:
     """Per-call invariants shared by all rule functions (built once per allowed/check call)."""
@@ -99,6 +100,15 @@ def _crossover(c, token):
     return "crossover" if xr > xb else None
 
 
+def _column_clash(c, token):
+    """Both hands cutting straight up/down in one column: the sabers run into each other."""
+    if c.other == NONE_TOKEN or not c.cfg.forbid_column_clash:
+        return None
+    if _X[token] != c.ox or _Y[token] == c.oy:  # the same cell is _same_cell's
+        return None
+    return "column_clash" if _ANGLE[token] in _VERTICAL and c.oangle in _VERTICAL else None
+
+
 def _handclap(c, token):
     if c.other == NONE_TOKEN or _Y[token] != c.oy:
         return None
@@ -112,7 +122,7 @@ def _handclap(c, token):
 
 
 HARD_RULES: tuple[Rule, ...] = (
-    _rare_token, _hand_speed, _vision_block, _same_cell, _crossover, _handclap, _parity,
+    _rare_token, _hand_speed, _vision_block, _same_cell, _crossover, _column_clash, _handclap, _parity,
 )
 
 

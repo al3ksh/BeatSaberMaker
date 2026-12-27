@@ -90,7 +90,7 @@ song ─► decode + beat grid ─► timing model ─► pattern model ─► p
 
 - **Timing model.** Reads the song's mel spectrogram on a beat-aligned grid and predicts note onsets for the target density in notes per second.
 - **Pattern model.** An autoregressive model over note tokens. For each onset it picks color, column, row and cut direction, based on the music and the notes before it.
-- **Playability mask.** Hard rules are enforced during sampling, so bad notes are never generated in the first place. The rules cover swing parity, hand speed, vision blocks, same-cell collisions, crossovers and handclaps, and they were calibrated on human maps.
+- **Playability mask.** Hard rules are enforced during sampling, so bad notes are never generated in the first place. The rules cover swing parity, hand speed, vision blocks, same-cell collisions, crossovers, saber clashes in doubles and handclaps, and they were calibrated on human maps.
 - **Layers.** Separate small models add ornaments (arcs and chains), decoration (walls and bombs) and lights for the Default environment. Each layer is checked against the notes so nothing collides.
 - **Desktop app.** An Electron and React UI. It talks to a frozen Python engine (`bsmaker engine`, JSON lines over stdin and stdout), which ships as a separate versioned download.
 

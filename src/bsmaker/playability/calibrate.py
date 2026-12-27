@@ -17,7 +17,7 @@ PASS_HARD_RATE = 0.01
 PASS_HARD_RATE_02 = 0.02
 TARGET_PASS_SHARE = 0.95
 HARD_RULE_NAMES = ("rare_token", "hand_speed", "vision_block", "same_cell", "crossover",
-                   "handclap", "parity")
+                   "column_clash", "handclap", "parity")
 # Fixed relaxation steps for the data profile, applied in this order.
 LADDER: tuple[tuple[str, dict[str, float | bool]], ...] = (
     ("reset_gap_s = 0.25", {"reset_gap_s": 0.25}),
@@ -29,7 +29,8 @@ LADDER: tuple[tuple[str, dict[str, float | bool]], ...] = (
      {"min_hand_gap_s": 0.06, "min_hand_gap_per_cell_s": 0.0}),
 )
 _FIELDS = ("strict_angle_deg", "lenient_angle_deg", "slow_gap_s", "reset_gap_s", "min_hand_gap_s",
-           "min_hand_gap_per_cell_s", "vision_gap_s", "slider_gap_s", "forbid_crossover")
+           "min_hand_gap_per_cell_s", "vision_gap_s", "slider_gap_s", "forbid_crossover",
+           "forbid_column_clash")
 
 
 @dataclass(frozen=True)
@@ -96,7 +97,7 @@ def calibrate(
     mask_cfg = replace(PlayabilityConfig(), rare_tokens=rare_tokens_from(event_lists, 1e-4))
     mask = measure(event_lists, mask_cfg)
     say(f"mask: pass_share={mask.pass_share:.4f}")
-    cfg = PlayabilityConfig()
+    cfg = PlayabilityConfig(forbid_column_clash=False)  # a generation-only rule, not a dataset filter
     data = measure(event_lists, cfg)
     say(f"data start: pass_share={data.pass_share:.4f}")
     start = data

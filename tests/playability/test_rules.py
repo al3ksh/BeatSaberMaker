@@ -1,9 +1,15 @@
 from dataclasses import replace
+from pathlib import Path
 
+import pytest
+
+from bsmaker import flow_rules
 from bsmaker.formats.events import Event
+from bsmaker.formats.model import Note
 from bsmaker.formats.tokens import encode_token
-from bsmaker.playability.checker import Report, Violation, check
-from bsmaker.playability.config import PlayabilityConfig
+from bsmaker.playability.checker import Report, Violation, allowed, check
+from bsmaker.playability.config import PlayabilityConfig, load_playability_config
+from bsmaker.playability.state import initial_state
 
 CFG = PlayabilityConfig()
 UP, DOWN, LEFT, RIGHT, UL, UR, DL, DR, DOT = range(9)
@@ -156,3 +162,55 @@ def test_allowed_refuses_a_profile_with_slider_tails():
     from bsmaker.playability.state import initial_state
     with pytest.raises(ValueError):
         allowed(initial_state(), 0.0, 0, PlayabilityConfig(slider_gap_s=0.12))
+
+
+@pytest.mark.parametrize("left_dir", [UP, DOWN])
+@pytest.mark.parametrize("right_dir", [UP, DOWN])
+def test_column_clash_double(left_dir, right_dir):
+    events = [ev(0, left=(1, 0, left_dir), right=(1, 2, right_dir))]
+    r = check(events, CFG)
+    assert rules(r) == ["column_clash"] and r.hard[0].hand == 1
+    assert check(events, replace(CFG, forbid_column_clash=False)).hard == ()
+
+
+@pytest.mark.parametrize("left, right", [
+    ((1, 0, DOWN), (2, 2, DOWN)),  # other column
+    ((1, 0, DL), (1, 2, DOWN)),    # not straight up/down
+    ((1, 0, DOT), (1, 2, DOWN)),
+    ((1, 0, LEFT), (1, 2, LEFT)),
+])
+def test_column_clash_only_for_vertical_cuts_in_one_column(left, right):
+    assert "column_clash" not in rules(check([ev(0, left=left, right=right)], CFG))
+
+
+@pytest.mark.parametrize("hand", [0, 1])
+def test_mask_blocks_column_clash(hand):
+    other = tok((1, 0, DOWN))
+    mask = allowed(initial_state(), 0.0, hand, CFG, other_token=other)
+    assert not mask[tok((1, 2, UP))] and not mask[tok((1, 1, DOWN))]
+    assert mask[tok((1, 2, DOT))]
+    free = allowed(initial_state(), 0.0, hand, replace(CFG, forbid_column_clash=False), other_token=other)
+    assert free[tok((1, 2, UP))]
+
+
+def test_column_clash_profiles_and_old_config_files(tmp_path):
+    assert load_playability_config(None, "mask").forbid_column_clash is True
+    assert load_playability_config(None, "data").forbid_column_clash is False
+    old = tmp_path / "playability.toml"
+    old.write_text("[mask]\nforbid_crossover = true\n[data]\nforbid_crossover = false\n", encoding="utf-8")
+    assert load_playability_config(old, "mask").forbid_column_clash is True
+    assert load_playability_config(old, "data").forbid_column_clash is False
+    off = tmp_path / "off.toml"
+    off.write_text("[mask]\nforbid_column_clash = false\n[data]\n", encoding="utf-8")
+    assert load_playability_config(off, "mask").forbid_column_clash is False
+    repo = Path(__file__).parents[2] / "playability.toml"
+    assert load_playability_config(repo, "mask").forbid_column_clash is True
+    assert load_playability_config(repo, "data").forbid_column_clash is False
+
+
+def test_flow_checks_reject_a_column_clash():
+    base = [Note(1.0, 2.0, 1, 0, 0, DOWN), Note(1.0, 2.0, 2, 0, 1, DOWN)]  # x, y, colour
+    moved = [base[0], Note(1.0, 2.0, 1, 2, 1, DOWN)]
+    assert flow_rules.final_flow_ok(base, base, CFG)
+    assert not flow_rules.final_flow_ok(base, moved, CFG)
+    assert not flow_rules.window_ok(moved, 1.0, 1.0, CFG, base_hard=frozenset())

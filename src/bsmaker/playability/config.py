@@ -16,6 +16,8 @@ class PlayabilityConfig:
     min_hand_gap_per_cell_s: float = 0.02
     vision_gap_s: float = 0.12
     forbid_crossover: bool = True
+    # No double with both hands cutting up/down in one column.
+    forbid_column_clash: bool = True
     # Same-hand notes closer than this and with compatible directions are slider tails (0 = off).
     slider_gap_s: float = 0.0
     # Blocked tokens for (left hand, right hand).
@@ -25,7 +27,7 @@ class PlayabilityConfig:
 PROFILES = ("mask", "data")
 DATA_DEFAULTS = PlayabilityConfig(
     reset_gap_s=0.25, forbid_crossover=False, strict_angle_deg=90.0, lenient_angle_deg=90.0,
-    slider_gap_s=0.12, min_hand_gap_s=0.06, min_hand_gap_per_cell_s=0.0,
+    slider_gap_s=0.12, min_hand_gap_s=0.06, min_hand_gap_per_cell_s=0.0, forbid_column_clash=False,
 )
 
 
@@ -42,6 +44,8 @@ def load_playability_config(path: Path | None, profile: str = "mask") -> Playabi
         raise ValueError(f"{path}: missing table [{profile}] (regenerate with "
                          "`bsmaker data calibrate-playability`)")
     data = dict(table)
+    if profile == "data":  # files written before the key existed must keep filtering as before
+        data.setdefault("forbid_column_clash", False)
     left = frozenset(data.pop("rare_tokens_left", ()))
     right = frozenset(data.pop("rare_tokens_right", ()))
     if left or right:
