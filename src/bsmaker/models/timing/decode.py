@@ -34,11 +34,13 @@ STRAY_GAP_S = 6.0
 STRAY_WINDOW_S = 30.0
 # Density envelope. Peak heights are weighted by exp(ALPHA * z) of the bar loudness (z-score over live
 # bars), a few of the quietest bars are emptied, every other bar keeps at least one event.
-# Tuned on 100 val songs and 18 reference maps (onset F1@25, human event count): 0.9 / 0.07 / no run
-# limit gave 0.744 and 0.621, with a third of the human notes in quiet parts; these values give 0.788
-# and 0.662, 0.8 of the human notes there, bar density CV 0.41 (human 0.37) and 0.58 (0.66).
-DENSITY_ALPHA = 0.1       # loudness -> weight strength (0 = flat)
-EMPTY_BAR_SHARE = 0.03    # share of bars emptied (lowest loudness first)
+# Tuned on 100 val songs and 18 reference maps, checked on 60 others (onset F1@25, human event count).
+# 0.9 / 0.07 / no run limit: F1 0.744, 0.618 and 0.733, a third of the human notes in quiet parts.
+# These values: 0.773 on the 60 others and 0.657 on the reference maps, where the density of 8-bar
+# sections varies as in the human ones (CV 0.43, human 0.44). 0.1 scores 0.781 and 0.659 but is
+# flatter than the reference maps (0.35).
+DENSITY_ALPHA = 0.2       # loudness -> weight strength (0 = flat)
+EMPTY_BAR_SHARE = 0.05    # share of bars emptied (lowest loudness first)
 MAX_EMPTY_RUN = 1         # emptied bars in a row: longer runs silenced whole quiet sections
 EMPTY_Z_MAX = -0.1        # only bars at least this quiet (z) are emptied
 DEFAULT_BAR_S = 2.0
