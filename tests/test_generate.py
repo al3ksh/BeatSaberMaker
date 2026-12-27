@@ -8,6 +8,7 @@ import soundfile as sf
 import torch
 
 from bsmaker import generate as G
+from bsmaker.audio.beats import Grid
 from bsmaker.formats.events import to_events
 from bsmaker.formats.layer_tokens import WALL_VOCAB
 from bsmaker.formats.model import Bomb, Layers, Note, Obstacle
@@ -701,3 +702,41 @@ def test_generate_places_no_notes_in_silent_lead_in_or_tail(models, tmp_path):
     notes = dat.get("_notes") or dat["colorNotes"]
     times = [(n.get("_time") if "_time" in n else n["b"]) * 60.0 / bpm for n in notes]
     assert times and min(times) >= 7.8 and max(times) <= 42.3
+
+
+def test_song_with_a_moving_beat_is_mapped_at_constant_tempo_and_moved_back(models, tmp_path, monkeypatch):
+    """Notes sit on the constant-tempo grid while the map is made, on the moving beat in the file."""
+    from bsmaker.audio.follow import Warp
+
+    audio = write_audio(tmp_path / "song.wav")
+    song_s = np.array([0.0, 20.0, 41.0])
+    warp = Warp(song_s, np.array([0.0, 21.0, 41.0]), 120.0)
+    grid = Grid(120.0, 0.0, True)
+    grids = iter([Grid(118.0, 0.0, False), grid])
+    monkeypatch.setattr(G, "detect_grid", lambda audio: next(grids))
+    monkeypatch.setattr(G, "follow_beat", lambda audio: warp)
+    monkeypatch.setattr(G, "settle", lambda w, events, g: w)
+    seen = []
+    real = G.sample_notes
+
+    def spy(pattern, planned, *a, **kw):
+        seen.append(np.array(planned))
+        return real(pattern, planned, *a, **kw)
+
+    monkeypatch.setattr(G, "sample_notes", spy)
+    res = _gen(models, audio, tmp_path / "out")
+    assert res.grid_steady and not any("no steady beat" in w for w in res.warnings)
+    written = np.array([n.time_s for n in read_map(res.folder).difficulties[0].notes])
+    planned = np.concatenate(seen)
+    assert np.abs(warp.to_flat(written)[:, None] - planned).min(axis=1).max() < 2e-3
+    assert np.abs(written[:, None] - planned).min(axis=1).max() > 0.02
+
+
+def test_moving_beat_that_does_not_flatten_falls_back(models, tmp_path, monkeypatch):
+    from bsmaker.audio.follow import Warp
+
+    clock = np.array([0.0, 41.0])
+    monkeypatch.setattr(G, "detect_grid", lambda audio: Grid(118.0, 0.0, False))
+    monkeypatch.setattr(G, "follow_beat", lambda audio: Warp(clock, clock, 120.0))
+    res = _gen(models, write_audio(tmp_path / "song.wav"), tmp_path / "out")
+    assert not res.grid_steady and any("no steady beat" in w for w in res.warnings)

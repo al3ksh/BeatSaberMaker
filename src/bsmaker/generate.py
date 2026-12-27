@@ -11,6 +11,7 @@ import numpy as np
 from bsmaker.audio.bar_similarity import BarRepeats, bar_repeats
 from bsmaker.audio.beats import Grid, align_grid, audible_span, detect_grid, gate_audible, onset_envelope, snap_times, to_beats
 from bsmaker.audio.decode import SAMPLE_RATE, decode_mono
+from bsmaker.audio.follow import Warp, follow_beat, settle
 from bsmaker.audio.mel import log_mel
 from bsmaker.data.stats import lookup
 from bsmaker.errors import GenerateCancelled
@@ -312,6 +313,49 @@ def _generate_level_notes(
     return notes, grid, report, rounds, early_stop, _measured_nps(notes)
 
 
+def _constant_tempo(
+    audio: np.ndarray, nps: float, styles: Sequence[str], timing: LoadedTiming, device: str,
+    is_cancelled: CancelCheck | None = None,
+) -> tuple[Warp, np.ndarray, Grid] | None:
+    """For a song without a steady beat: its beat map, the audio at constant tempo and that grid."""
+    warp = follow_beat(audio)
+    if warp is None:
+        return None
+    flat = warp.flatten(audio)
+    grid = detect_grid(flat)
+    if not grid.steady:
+        return None
+    _check_cancel(is_cancelled)
+    # The model's events sit closer to the real hits than the tracked beats do.
+    events = predict_events(timing, log_mel(flat), nps, styles, device, bar_s=4 * 60.0 / grid.bpm)
+    settled = settle(warp, events, grid)
+    if settled is not warp:
+        better = settled.flatten(audio)
+        better_grid = detect_grid(better)
+        if better_grid.steady:
+            return settled, better, better_grid
+    return warp, flat, grid
+
+
+def _to_song_time(lv: _BuiltLevel, warp: Warp, bpm: float) -> None:
+    """Move a level made for the constant-tempo audio back onto the song."""
+    at = lambda t: float(warp.to_song(t))  # noqa: E731
+    beat = lambda t: float(to_beats(at(t), bpm))  # noqa: E731
+    lv.notes = [replace(n, time_s=at(n.time_s), beat=beat(n.time_s)) for n in lv.notes]
+    lv.bombs = [replace(b, time_s=at(b.time_s), beat=beat(b.time_s)) for b in lv.bombs]
+    lv.obstacles = [
+        replace(o, time_s=at(o.time_s), beat=beat(o.time_s),
+                duration_s=at(o.time_s + o.duration_s) - at(o.time_s),
+                duration_beats=beat(o.time_s + o.duration_s) - beat(o.time_s))
+        for o in lv.obstacles
+    ]
+    lv.arcs, lv.chains = ([
+        replace(a, time_s=at(a.time_s), beat=beat(a.time_s),
+                tail_time_s=at(a.tail_time_s), tail_beat=beat(a.tail_time_s))
+        for a in slides
+    ] for slides in (lv.arcs, lv.chains))
+
+
 def generate_map(
     audio_path: Path,
     *,
@@ -384,11 +428,18 @@ def generate_map(
         raise GenerateError(f"audio is shorter than {MIN_AUDIO_S:g} s")
     if float(np.abs(audio).max()) < SILENCE_PEAK:
         raise GenerateError("audio is silent")
+    base_grid: Grid = detect_grid(audio)
+    warp = None
+    if not base_grid.steady:
+        _check_cancel(is_cancelled)
+        moving = _constant_tempo(audio, max(t for _, t in targets), styles, timing, device, is_cancelled)
+        if moving is not None:  # from here on, times are on the constant-tempo clock
+            warp, audio, base_grid = moving
+            duration_s = len(audio) / SAMPLE_RATE
     mel = log_mel(audio)
     _check_cancel(is_cancelled)
     tracker.emit("analyzing", 10)
 
-    base_grid: Grid = detect_grid(audio)
     audible = audible_span(audio)
     repeats = (bar_repeats(audio, base_grid.bpm, offset_s=base_grid.offset_s)
                if base_grid.steady and base_grid.bpm > 0 else None)
@@ -476,6 +527,12 @@ def generate_map(
         )
         if check_layers(lv.notes, lv_layers):
             raise RuntimeError(f"generated map ({lv.rank}) breaks a hard layer rule (bug)")
+    if warp is not None:
+        for lv in built:
+            _to_song_time(lv, warp, base_grid.bpm)
+        light_events = [replace(e, time_s=float(warp.to_song(e.time_s)),
+                                beat=float(to_beats(warp.to_song(e.time_s), base_grid.bpm)))
+                        for e in light_events]
     tracker.emit("layers", 92)
 
     warnings: list[str] = list(extra_warnings)
