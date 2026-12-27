@@ -28,7 +28,7 @@ ENV_LAG_S = 0.030
 
 # librosa's seed tempo is often 2/3 or 1/2 of the mappers' one. Thresholds tuned on 100 val songs
 # with one constant tempo.
-SEED_RATIOS = (2 / 3, 1.0, 1.5)  # no 0.5: a half tempo often has a higher comb mean than the true one
+OTHER_RATIOS = (2 / 3, 1.5)  # no 0.5: a half tempo often has a higher comb mean than the true one
 CANDIDATE_BPM = (60.0, 345.0)
 # A tempo in a 2:3 relation to the true one is about as strong at thirds of its beat as on it.
 ALIAS_THIRD_RATIO = 0.5
@@ -176,16 +176,18 @@ def _is_steady(env: np.ndarray, mean: float, t: _Tempo, moved: bool = False) -> 
 
 def _pick_tempo(env: np.ndarray, mean: float, seed: float) -> tuple[_Tempo, bool]:
     """Best tempo among multiples of the seed, and whether it is steady."""
-    lo, hi = CANDIDATE_BPM
-    bpms = [seed * r for r in SEED_RATIOS if r == 1.0 or lo <= seed * r <= hi]
-    fits = [_fit_tempo(env, b, BPM_SEARCH_REL) for b in bpms]
-    plain = [
-        f for f in fits
-        if _strength_ratio(env, mean, f, np.concatenate(_segments(env, 60.0 / f.bpm)), (1 / 3, 2 / 3))
-        <= ALIAS_THIRD_RATIO
-    ]
-    seed_fit = fits[bpms.index(seed)]
-    best = max(plain or fits, key=lambda f: f.score)
+    seed_fit = best = _fit_tempo(env, seed, BPM_SEARCH_REL)
+    steady = _is_steady(env, mean, seed_fit)
+    if not steady:  # a steady seed is rarely 2/3 of the true tempo, and triplets make 3/2 of a right one look good
+        lo, hi = CANDIDATE_BPM
+        fits = [seed_fit] + [_fit_tempo(env, seed * r, BPM_SEARCH_REL) for r in OTHER_RATIOS if lo <= seed * r <= hi]
+        plain = [
+            f for f in fits
+            if _strength_ratio(env, mean, f, np.concatenate(_segments(env, 60.0 / f.bpm)), (1 / 3, 2 / 3))
+            <= ALIAS_THIRD_RATIO
+        ]
+        best = max(plain or fits, key=lambda f: f.score)
+        steady = _is_steady(env, mean, best, moved=best is not seed_fit)
     if best.bpm < DOUBLE_BELOW_BPM:
         period = 60.0 / best.bpm
         mid = np.median([_strength_ratio(env, mean, best, ks, (0.5,)) for ks in _segments(env, period)])
@@ -193,7 +195,7 @@ def _pick_tempo(env: np.ndarray, mean: float, seed: float) -> tuple[_Tempo, bool
             double = _fit_tempo(env, 2 * best.bpm, BPM_COARSE_STEP_REL)
             if _is_steady(env, mean, double, moved=True):
                 return double, True
-    return best, _is_steady(env, mean, best, moved=best is not seed_fit)
+    return best, steady
 
 
 def detect_grid(audio: np.ndarray) -> Grid:

@@ -319,6 +319,16 @@ def test_detect_grid_keeps_slow_tempo_with_empty_offbeats(monkeypatch):
     assert abs(g.bpm - 90) < 0.5
 
 
+def test_detect_grid_keeps_a_steady_seed_with_triplets(monkeypatch):
+    _seed_tempo(monkeypatch, 120.0)
+    y = _click_track(120, 0.25, 60)
+    for i in (1, 2):
+        y = y + 0.8 * _click_track(120, 0.25 + i / 6, 60, seed=i)
+    g = detect_grid(y)
+    assert g.steady
+    assert abs(g.bpm - 120) < 0.5
+
+
 @pytest.mark.parametrize("seed", range(10))
 def test_detect_grid_white_noise_never_steady(seed):
     y = np.random.default_rng(seed).standard_normal(60 * SAMPLE_RATE).astype(np.float32)
