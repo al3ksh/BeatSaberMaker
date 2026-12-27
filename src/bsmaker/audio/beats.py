@@ -44,6 +44,9 @@ MAX_FELT_BPM = 220.0  # above this, rules that count beats (lights, walls, bars)
 # Snapping of predicted events (tuned on 80 val songs: F1@10 ms 0.458 -> 0.629, F1@25 ms -0.003).
 SNAP_DIVISIONS = (4, 3)  # per beat, coarse first; human notes: 71-82% on 1/4, ~2-3% on 1/3
 SNAP_MAX_SHIFT_S = 0.045
+# Two events closer than this are one hit split in two (left and right hand a few ms apart).
+MERGE_GAP_S = 0.070
+MERGE_MAX_QUARTER = 0.9  # but never merge 1/4-beat streams of very fast songs
 SNAP_MAX_STEP_FRACTION = 0.45  # never move more than this share of the smallest step
 SNAP_FINER_MARGIN_S = 0.008  # the 1/3 point must be this much closer than the 1/4 point
 ALIGN_SIGMA_S = 0.015  # width of the event-to-grid score
@@ -278,6 +281,26 @@ def snap_times(times_s: np.ndarray, grid: Grid, max_shift_s: float = SNAP_MAX_SH
             out[i] = best
         prev = out[i]
     return out
+
+
+def merge_close(times_s: np.ndarray, grid: Grid) -> np.ndarray:
+    """Merge events less than MERGE_GAP_S apart, keeping the one closest to a 1/4- or 1/3-beat point."""
+    t = np.asarray(times_s, dtype=np.float64)
+    if len(t) < 2:
+        return t.copy()
+    gap = MERGE_GAP_S
+    off = np.zeros(len(t))
+    if grid.steady:
+        beat = 60.0 / grid.bpm
+        gap = min(gap, MERGE_MAX_QUARTER * beat / 4)
+        off = np.min([np.abs((t - grid.offset_s + s / 2) % s - s / 2) for s in (beat / 4, beat / 3)], axis=0)
+    keep = [0]
+    for i in range(1, len(t)):
+        if t[i] - t[keep[-1]] >= gap:
+            keep.append(i)
+        elif off[i] < off[keep[-1]] - 1e-6:
+            keep[-1] = i
+    return t[keep]
 
 
 def felt_beat_s(bpm: float) -> float:

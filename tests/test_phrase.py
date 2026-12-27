@@ -986,3 +986,13 @@ def test_replay_copied_dot_tail_on_pre_flow_key_never_breaks_final_flow_ok():
             pre_keys={(n.time_s, n.color) for n in pre_flow},
         )
         assert final_flow_ok(pre_flow, out, cfg)
+
+
+def test_plan_rhythm_merges_split_hits_when_given_the_grid():
+    from bsmaker.audio.beats import Grid
+
+    planned = np.array([1.0, 1.02, 1.5, 2.0, 2.05])
+    out, links = plan_rhythm(planned, None, None, Grid(120.0, 0.0, True))
+    np.testing.assert_allclose(out, [1.0, 1.5, 2.0])
+    assert links is None
+    np.testing.assert_allclose(plan_rhythm(planned, None, None)[0], planned)

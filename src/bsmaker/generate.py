@@ -283,7 +283,7 @@ def _generate_level_notes(
             break
         round_grid = align_grid(base_grid, events)
         planned = snap_times(events, round_grid)
-        planned, hand_rhythm = plan_rhythm(planned, curve_out[-1] if curve_out else None, repeats)
+        planned, hand_rhythm = plan_rhythm(planned, curve_out[-1] if curve_out else None, repeats, round_grid)
         if audible is not None:  # no notes in the silent lead-in/tail, nor on the last frame (also after bar replays)
             planned = gate_audible(planned, audible, duration_s)
             if len(planned) < MIN_EVENTS:

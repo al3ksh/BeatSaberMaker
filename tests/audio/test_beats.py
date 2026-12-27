@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from bsmaker.audio.bar_similarity import bar_repeats
-from bsmaker.audio.beats import (ENV_FPS, Grid, _fit_tempo, _is_steady, align_grid, detect_grid, felt_beat_s, fit_grid,
+from bsmaker.audio.beats import (ENV_FPS, Grid, _fit_tempo, _is_steady, align_grid, detect_grid, felt_beat_s, fit_grid, merge_close,
                                  snap_times, to_beats)
 from bsmaker.audio.decode import SAMPLE_RATE
 
@@ -375,3 +375,22 @@ def test_moved_tempo_needs_a_beat_in_every_part_of_the_song():
     tempo = _fit_tempo(env, 120.0, 0.0006)
     assert _is_steady(env, mean, tempo)
     assert not _is_steady(env, mean, tempo, moved=True)
+
+
+def test_merge_close_keeps_the_event_on_the_grid():
+    g = Grid(130.0, 0.0, True)
+    beat = 60 / 130
+    t = np.array([beat, beat + 0.02, 2 * beat - 0.03, 2 * beat, 3 * beat, 3 * beat + beat / 6])
+    np.testing.assert_allclose(merge_close(t, g), [beat, 2 * beat, 3 * beat, 3 * beat + beat / 6])
+
+
+def test_merge_close_leaves_fast_quarter_beat_streams_alone():
+    g = Grid(250.0, 0.1, True)  # a quarter beat is 60 ms, under the merge limit
+    t = 0.1 + np.arange(40) * 0.06
+    np.testing.assert_allclose(merge_close(t, g), t)
+
+
+def test_merge_close_without_a_steady_grid_keeps_the_first():
+    g = Grid(120.0, 0.0, False)
+    np.testing.assert_allclose(merge_close(np.array([1.0, 1.03, 1.2]), g), [1.0, 1.2])
+    assert len(merge_close(np.array([]), g)) == 0
