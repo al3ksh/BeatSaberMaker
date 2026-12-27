@@ -32,13 +32,14 @@ LOCAL_FLOOR = 0.2         # local reference never below this share of the global
 STRAY_MAX_EVENTS = 8
 STRAY_GAP_S = 6.0
 STRAY_WINDOW_S = 30.0
-# Density envelope (reference maps: bar density CV 0.63 vs ours 0.32, empty bars 7.3% vs 0.0%).
-# Peak heights are weighted by exp(ALPHA * z) of the bar loudness (z-score over live bars), a few of the
-# quietest bars are emptied, every other bar keeps at least one event. Offline on 4 songs: bar CV
-# 0.40 -> ~0.59, empty bars 5%, event count unchanged. Pattern doubles add noise on top, so the
-# final number is checked with eval.py.
-DENSITY_ALPHA = 0.9       # loudness -> weight strength (0 = flat)
-EMPTY_BAR_SHARE = 0.07    # share of bars emptied (lowest loudness first); reference 7.3%, no overshoot
+# Density envelope. Peak heights are weighted by exp(ALPHA * z) of the bar loudness (z-score over live
+# bars), a few of the quietest bars are emptied, every other bar keeps at least one event.
+# Tuned on 100 val songs and 18 reference maps (onset F1@25, human event count): 0.9 / 0.07 / no run
+# limit gave 0.744 and 0.621, with a third of the human notes in quiet parts; these values give 0.788
+# and 0.662, 0.8 of the human notes there, bar density CV 0.41 (human 0.37) and 0.58 (0.66).
+DENSITY_ALPHA = 0.1       # loudness -> weight strength (0 = flat)
+EMPTY_BAR_SHARE = 0.03    # share of bars emptied (lowest loudness first)
+MAX_EMPTY_RUN = 1         # emptied bars in a row: longer runs silenced whole quiet sections
 EMPTY_Z_MAX = -0.1        # only bars at least this quiet (z) are emptied
 DEFAULT_BAR_S = 2.0
 LIVE_DB = 22.0            # bars this far below the p95 loudness are dead (excluded from mean/std)
@@ -94,6 +95,12 @@ def density_weights(mel: np.ndarray, edges: np.ndarray,
     n_empty = int(round(EMPTY_BAR_SHARE * (hi - lo + 1)))
     for b in inner[np.argsort(z[inner])[:n_empty]]:
         empty[b] = z[b] <= EMPTY_Z_MAX
+    run = 0
+    for b in range(nb):
+        run = run + 1 if empty[b] else 0
+        if run > MAX_EMPTY_RUN:
+            empty[b] = False
+            run = 0
     w[empty] = 0.0
     frame_w = np.ones(n, dtype=np.float32)
     for i in range(nb):

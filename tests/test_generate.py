@@ -335,6 +335,9 @@ def test_all_layers_off_is_byte_identical_to_pre_change_output(models, tmp_path,
     monkeypatch.setattr(G, "sample_notes", sample_pre_f6)
     monkeypatch.setattr(G, "plan_rhythm", lambda planned, *a, **kw: (planned, None))
     monkeypatch.setattr(G, "gate_audible", lambda t, *a, **kw: t)  # golden predates the audible gate
+    from bsmaker.models.timing import decode as TD
+    for name, value in (("DENSITY_ALPHA", 0.9), ("EMPTY_BAR_SHARE", 0.07), ("MAX_EMPTY_RUN", 10**6)):
+        monkeypatch.setattr(TD, name, value)  # the density settings of that time
     audio = write_audio(tmp_path / "My Song.wav")
     res_default = _gen(models, audio, tmp_path / "out_default", mask_cfg=old_mask)
     for name in ("Info.dat", "HardStandard.dat"):
