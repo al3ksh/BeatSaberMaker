@@ -288,6 +288,20 @@ def test_gate_audible_drops_notes_in_silence_and_on_last_frame():
     assert kept.tolist() == [0.5, 10.0]
 
 
+def test_no_notes_in_a_pause_inside_the_song():
+    from bsmaker.audio.beats import audible_span, gate_audible, silent_pauses
+
+    tone, rest = _tone_in_silence(0, 20, 0), np.zeros(4 * SAMPLE_RATE, dtype=np.float32)
+    # 20 s of sound, 4 s of silence, 20 s of a quiet part (-34 dB), 0.3 s of silence, 20 s of sound
+    audio = np.concatenate([tone, rest, tone * 0.02, rest[: int(0.3 * SAMPLE_RATE)], tone])
+    pauses = silent_pauses(audio)
+    assert [(round(a, 1), round(b, 1)) for a, b in pauses] == [(20.0, 24.0)]
+    times = np.array([10.0, 20.05, 21.0, 23.0, 23.95, 30.0, 44.1, 50.0])
+    kept = gate_audible(times, audible_span(audio), len(audio) / SAMPLE_RATE, pauses)
+    assert kept.tolist() == [10.0, 20.05, 23.95, 30.0, 44.1, 50.0]
+    assert silent_pauses(np.zeros(SAMPLE_RATE, dtype=np.float32)) == []
+
+
 def _seed_tempo(monkeypatch, bpm):
     """Make librosa's tracker report `bpm`, as it does when it locks onto a multiple of the tempo."""
     import librosa

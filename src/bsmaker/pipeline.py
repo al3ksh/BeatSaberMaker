@@ -183,17 +183,19 @@ def run_generate(
         assert nps is not None
         target_nps_list = [float(nps)]
 
-    need_orn_decor = (ornaments > 0) if ornaments is not None else any(
+    # On auto, dense maps get no arcs but still some walls and bombs.
+    need_orn = (ornaments > 0) if ornaments is not None else any(
         auto_ornaments_level(x) > 0 for x in target_nps_list
     )
+    need_decor = ornaments is None or ornaments > 0
     need_lights_model = lights > 0 and not lights_rules
-    need_layer_stats = need_orn_decor or need_lights_model
+    need_layer_stats = need_decor or need_lights_model
 
     lm = pipeline.layer_models
     active_lm = LayerModels(
-        ornaments=lm.ornaments if need_orn_decor else None,
-        decor_when=lm.decor_when if need_orn_decor else None,
-        decor_what=lm.decor_what if need_orn_decor else None,
+        ornaments=lm.ornaments if need_orn else None,
+        decor_when=lm.decor_when if need_decor else None,
+        decor_what=lm.decor_what if need_decor else None,
         lights_when=lm.lights_when if need_lights_model else None,
         lights_what=lm.lights_what if need_lights_model else None,
     )
@@ -203,7 +205,8 @@ def run_generate(
         extra.append(NO_PLAYABILITY_WARNING)
 
     needed_slots = (
-        (("ornaments", "decor-when", "decor-what") if need_orn_decor else ())
+        (("ornaments",) if need_orn else ())
+        + (("decor-when", "decor-what") if need_decor else ())
         + (("lights-when", "lights-what") if need_lights_model else ())
     )
     for w in pipeline.layer_warnings:

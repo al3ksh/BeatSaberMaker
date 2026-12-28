@@ -83,6 +83,27 @@ def test_engine_generate_progress_result_and_vram_release(tmp_path: Path, monkey
     assert freed == [True]
 
 
+def test_engine_moves_models_back_when_the_card_is_full(tmp_path: Path, monkeypatch) -> None:
+    cfg = _setup_engine_dir(tmp_path)
+    audio = write_audio(tmp_path / "song.wav")
+    import bsmaker.engine.server as S
+    freed = []
+    orig_cpu = S.pipeline_to_cpu
+    monkeypatch.setattr(S, "pipeline_to_cpu", lambda p: (freed.append(True), orig_cpu(p))[1])
+    monkeypatch.setattr(S, "resolve_device", lambda d: "cuda")
+
+    def full(pipeline, device):
+        raise RuntimeError("CUDA out of memory")
+
+    monkeypatch.setattr(S, "pipeline_to_device", full)
+    msgs = _run_cmds(cfg, [
+        {"id": "g1", "cmd": "generate", "audio_path": str(audio), "out_dir": str(tmp_path), "nps": 3.0},
+        {"id": "s1", "cmd": "shutdown"},
+    ])
+    assert next(m for m in msgs if m["id"] == "g1" and m["type"] != "progress")["type"] == "error"
+    assert freed == [True]
+
+
 def test_engine_look_defaults_to_auto_and_rejects_unknown_colors(tmp_path: Path) -> None:
     cfg = _setup_engine_dir(tmp_path)
     audio = write_audio(tmp_path / "song.wav")

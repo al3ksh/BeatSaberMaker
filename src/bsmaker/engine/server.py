@@ -389,9 +389,6 @@ class EngineServer:
             req_dev = None
         target_dev = resolve_device(req_dev)
 
-        if self._pipeline.device != target_dev:
-            pipeline_to_device(self._pipeline, target_dev)
-
         raw_title = req.get("title")
         raw_artist = req.get("artist")
         title_out = _clean_text(raw_title if raw_title is not None else audio_path.stem, "untitled")
@@ -401,6 +398,9 @@ class EngineServer:
         cover_src = Path(cover_raw) if cover_raw else None
 
         try:
+            # Inside the try: when the card is full halfway, the models moved so far go back too.
+            if self._pipeline.device != target_dev:
+                pipeline_to_device(self._pipeline, target_dev)
             res = run_generate(
                 self._pipeline,
                 audio_path,

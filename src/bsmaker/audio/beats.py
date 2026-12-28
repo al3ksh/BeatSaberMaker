@@ -1,6 +1,7 @@
 """Beat grid detection and snapping of note times to the grid."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -312,31 +313,47 @@ def to_beats(times_s: np.ndarray, bpm: float) -> np.ndarray:
     return np.asarray(times_s, dtype=np.float64) * bpm / 60.0
 
 
-AUDIBLE_FRAME_S = 0.05
+AUDIBLE_FRAME = int(0.05 * SAMPLE_RATE)
+AUDIBLE_FRAME_S = AUDIBLE_FRAME / SAMPLE_RATE  # a hair under 50 ms: whole samples
 AUDIBLE_REL_DB = -30.0  # frames this far below the track's typical (95th percentile) level count as silence
+PAUSE_REL_DB = -40.0  # inside a song only real silence is a pause: a quiet verse can be 30 dB below the drop
+MIN_PAUSE_S = 0.5
 SPAN_PAD_S = 0.1  # onset times lead/lag the energy frames a little
 END_MARGIN_S = 0.25  # onset/peak artifacts pile up on the last frame of a file
+
+
+def _frame_levels(audio: np.ndarray) -> np.ndarray:
+    """RMS of every 50 ms frame, relative to the typical level (empty for a silent file)."""
+    y = np.asarray(audio, dtype=np.float32)
+    n = AUDIBLE_FRAME
+    frames = len(y) // n
+    rms = np.sqrt(np.mean(y[: frames * n].reshape(frames, n) ** 2, axis=1)) if frames else np.zeros(0)
+    ref = float(np.percentile(rms, 95)) if frames else 0.0
+    return rms / ref if ref > 0 else np.zeros(0)
 
 
 def audible_span(audio: np.ndarray) -> tuple[float, float]:
     """Return (start_s, end_s) of the audible part: first/last 50 ms RMS frame within 30 dB of the typical level."""
     y = np.asarray(audio, dtype=np.float32)
-    n = max(1, int(AUDIBLE_FRAME_S * SAMPLE_RATE))
-    frames = len(y) // n
-    if frames == 0:
-        return 0.0, len(y) / SAMPLE_RATE
-    rms = np.sqrt(np.mean(y[: frames * n].reshape(frames, n) ** 2, axis=1))
-    ref = float(np.percentile(rms, 95))
-    if ref <= 0:
-        return 0.0, len(y) / SAMPLE_RATE
-    idx = np.flatnonzero(rms >= ref * 10 ** (AUDIBLE_REL_DB / 20))
+    idx = np.flatnonzero(_frame_levels(y) >= 10 ** (AUDIBLE_REL_DB / 20))
     if len(idx) == 0:
         return 0.0, len(y) / SAMPLE_RATE
     return float(idx[0] * AUDIBLE_FRAME_S), float((idx[-1] + 1) * AUDIBLE_FRAME_S)
 
 
-def gate_audible(times_s: np.ndarray, span: tuple[float, float], duration_s: float) -> np.ndarray:
-    """Keep only times inside the audible span and clear of the file's last frame."""
+def silent_pauses(audio: np.ndarray) -> list[tuple[float, float]]:
+    """(start_s, end_s) of every stretch of silence of at least MIN_PAUSE_S: a full stop, a false ending."""
+    silent = np.concatenate([[False], _frame_levels(audio) < 10 ** (PAUSE_REL_DB / 20), [False]])
+    edges = np.flatnonzero(silent[1:] != silent[:-1]) * AUDIBLE_FRAME_S
+    return [(float(a), float(b)) for a, b in zip(edges[::2], edges[1::2]) if b - a >= MIN_PAUSE_S - 1e-6]
+
+
+def gate_audible(times_s: np.ndarray, span: tuple[float, float], duration_s: float,
+                 pauses: Sequence[tuple[float, float]] = ()) -> np.ndarray:
+    """Keep only times inside the audible span, outside its pauses and clear of the file's last frame."""
     t = np.asarray(times_s, dtype=np.float64)
     hi = min(span[1] + SPAN_PAD_S, duration_s - END_MARGIN_S)
-    return t[(t >= span[0] - SPAN_PAD_S) & (t <= hi)]
+    keep = (t >= span[0] - SPAN_PAD_S) & (t <= hi)
+    for start, end in pauses:
+        keep &= (t <= start + SPAN_PAD_S) | (t >= end - SPAN_PAD_S)
+    return t[keep]
