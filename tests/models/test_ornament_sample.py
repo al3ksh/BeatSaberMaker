@@ -2,10 +2,12 @@ import numpy as np
 import pytest
 import torch
 
+from bsmaker.audio.beats import felt_beat_s
 from bsmaker.formats.model import Arc, Layers, Note
 from bsmaker.models.ornaments.model import OrnamentConfig, OrnamentModel
 from bsmaker.models.ornaments.sample import (
-    LoadedOrnaments, link_arcs, load_ornaments, sample_ornaments, snap_arc_tail)
+    LoadedOrnaments, link_arcs, load_ornaments, sample_ornaments, snap_arc_tail,
+    soften_arcs)
 from bsmaker.playability.layers import NoteIndex, arc_ok, chain_ok, check_layers
 
 STATS = {"mel_mean": 0.0, "mel_std": 1.0}
@@ -255,7 +257,7 @@ def test_link_series_never_longer_than_four():
 
 @pytest.mark.parametrize("case", ["dot", "chain_head", "gap", "too_close", "stack", "stacked_next"])
 def test_link_refused(case):
-    step = {"gap": 1.1, "too_close": 0.15}.get(case, 0.5)
+    step = {"gap": 1.2, "too_close": 0.15}.get(case, 0.5)
     notes = [_note(0.0), _note(0.5, d=8 if case == "dot" else 1), _note(0.5 + step)]
     notes += [_note(10.0 + i * 0.5) for i in (0, 1, 4, 5)]
     arcs = [_arc_to(notes[0], notes[1]), _arc_to(notes[3], notes[4]), _arc_to(notes[5], notes[6])]
@@ -263,7 +265,7 @@ def test_link_refused(case):
         notes.append(_note(0.5, y=1))
     if case == "stacked_next":
         notes.append(_note(0.5 + step, y=1))
-    # the other two pairs are followed only by notes over 2 beats away, so only the first can link
+    # the other two pairs are followed only by notes over 1.15 s away, so only the first can link
     blocked = {(0, 0.5)} if case == "chain_head" else set()
     assert link_arcs(arcs, notes, blocked, {}, 0.5) == arcs
 
@@ -274,3 +276,27 @@ def test_link_needs_a_lone_arc_to_replace_and_accepts_empty_input():
     assert link_arcs(arcs, notes, set(), {}, 0.5) == arcs
     assert link_arcs([], notes, set(), {}, 0.5) == []
     assert link_arcs([], [], set(), {}, 0.5) == []
+
+
+@pytest.mark.parametrize("bpm,gap", [(260.0, 0.692), (60.0, 0.25), (60.0, 1.6), (130.0, 1.15)])
+def test_link_window_is_in_seconds(bpm, gap):
+    notes = [_note(0.0), _note(0.5), _note(0.5 + gap), _note(10.0), _note(10.5)]
+    arcs = [_arc_to(notes[0], notes[1]), _arc_to(notes[3], notes[4])]
+    out = link_arcs(arcs, notes, set(), {(0, 0.0): 1.0}, felt_beat_s(bpm))
+    assert out == [arcs[0], _arc_to(notes[1], notes[2])]
+
+
+def test_link_window_is_capped_on_slow_songs():
+    notes = [_note(0.0), _note(0.5), _note(2.2), _note(10.0), _note(10.5)]
+    arcs = [_arc_to(notes[0], notes[1]), _arc_to(notes[3], notes[4])]
+    assert link_arcs(arcs, notes, set(), {}, felt_beat_s(60.0)) == arcs
+
+
+@pytest.mark.parametrize("nps,mu", [(2.9, 0.5), (3.0, 0.6), (4.9, 0.6), (5.0, 0.7)])
+def test_soften_arcs_flattens_only_short_arcs(nps, mu):
+    beat_s = 60.0 / BPM
+    short = Arc(1.0, 2.0, 0, 1, 0, 1, 1.0 + 2.05 * beat_s, 4.05, 1, 1, 0)
+    long = Arc(5.0, 10.0, 1, 2, 0, 1, 5.0 + 2.5 * beat_s, 12.5, 2, 1, 0)
+    out = soften_arcs([short, long], nps, BPM)
+    assert [(a.mu, a.tmu) for a in out] == [(mu, mu), (1.0, 1.0)]
+    assert out[1] == long and (short.mu, short.tmu) == (1.0, 1.0)

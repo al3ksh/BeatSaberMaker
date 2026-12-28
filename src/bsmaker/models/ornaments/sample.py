@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from bsmaker.audio.beats import felt_beat_s
 from bsmaker.audio.decode import SAMPLE_RATE
 from bsmaker.audio.mel import HOP
 from bsmaker.data.layer_stats import level_rate
@@ -101,11 +102,24 @@ def snap_arc_tail(arc: Arc, notes: Sequence[Note]) -> Arc:
     return replace(arc, tail_time_s=nxt.time_s, tail_beat=nxt.beat, tx=nxt.x, ty=nxt.y, td=nxt.direction)
 
 
+# Newest official maps (OST 9) draw short arcs flatter, the more so the sparser the map.
+SOFT_MAX_BEATS = 2.05
+
+
+def soften_arcs(arcs: Sequence[Arc], nps: float, bpm: float) -> list[Arc]:
+    """Shorten the control points of short arcs; long arcs keep the full curve."""
+    mu = 0.5 if nps < 3 else 0.6 if nps < 5 else 0.7
+    max_s = SOFT_MAX_BEATS * 60.0 / bpm
+    return [replace(a, mu=mu, tmu=mu) if a.tail_time_s - a.time_s <= max_s + 1e-6 else a
+            for a in arcs]
+
+
 # Official maps: 24-27% of arcs hand over to another arc of the same hand (swings in a series).
 LINK_SHARE = 0.27
-LINK_MIN_BEATS = 0.4
-LINK_MAX_BEATS = 2.05
 LINK_MIN_S = 0.2
+LINK_MAX_S = 1.15  # always allowed, or nothing would link at very high BPM
+LINK_MAX_BEATS = 2.05  # slow songs may link further apart, in felt beats
+LINK_CAP_S = 1.6
 LINK_MAX_SERIES = 4
 
 
@@ -127,8 +141,11 @@ def link_arcs(arcs: Sequence[Arc], notes: Sequence[Note], blocked: set[tuple[int
 
     An arc from the note where another arc ends is added (strongest first) and a weak lone arc
     is removed, until `LINK_SHARE` of the arcs hand over to a next one. `blocked` and `strength`
-    are keyed by (color, time_s); `blocked` notes (chain heads) never start a link.
+    are keyed by (color, time_s); `blocked` notes (chain heads) never start a link. A link spans
+    `LINK_MIN_S` to `LINK_MAX_S` seconds, or `LINK_MAX_BEATS` of `beat_s` (the felt beat) up to
+    `LINK_CAP_S`, if that is longer: a swing takes a time, not a number of beats.
     """
+    max_gap = max(LINK_MAX_S, min(LINK_MAX_BEATS * beat_s, LINK_CAP_S))
     idx = NoteIndex(notes)
     at: dict[tuple[int, float], list[Note]] = {}
     for n in idx.notes:
@@ -168,8 +185,7 @@ def link_arcs(arcs: Sequence[Arc], notes: Sequence[Note], blocked: set[tuple[int
                 continue
             m = nxt[0]
             gap = m.time_s - n.time_s
-            if gap < LINK_MIN_S - 1e-6 or not (
-                    LINK_MIN_BEATS - 1e-6 <= gap / beat_s <= LINK_MAX_BEATS + 1e-6):
+            if not LINK_MIN_S - 1e-6 <= gap <= max_gap + 1e-6:
                 continue
             if length + 1 + after.get(_spot(m.color, m.time_s, m.x, m.y), 0) > LINK_MAX_SERIES:
                 continue
@@ -323,7 +339,7 @@ def sample_ornaments(loaded: LoadedOrnaments, notes: Sequence[Note], mel: np.nda
     for i, n in enumerate(notes):
         key = (n.color, n.time_s)
         strength[key] = max(strength.get(key, 0.0), 1.0 - float(p_arc[i, 0]))
-    arcs = link_arcs(arcs, notes, {(c.color, c.time_s) for c in chains}, strength, beat_s)
+    arcs = link_arcs(arcs, notes, {(c.color, c.time_s) for c in chains}, strength, felt_beat_s(bpm))
     if is_cancelled is not None and is_cancelled():
         raise GenerateCancelled("cancelled")
     report = OrnamentReport(want_arcs, want_chains, len(arcs), len(chains), rejected_chain,

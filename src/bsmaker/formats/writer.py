@@ -108,6 +108,8 @@ def _validate(level: LevelData) -> None:
             raise ValueError(f"{r}: arc {i} outside the grid: {a}")
         if not 0 <= a.d <= 8 or not 0 <= a.td <= 8:
             raise ValueError(f"{r}: arc {i} has a direction outside 0-8: {a}")
+        if not all(math.isfinite(m) and 0 <= m <= 2 for m in (a.mu, a.tmu)):
+            raise ValueError(f"{r}: arc {i} needs mu and tmu in [0, 2]: {a}")
     for i, c in enumerate(level.chains):
         if not _time_ok(c.time_s) or not _time_ok(c.tail_time_s):
             raise ValueError(f"{r}: chain {i} has an invalid time: {c}")
@@ -117,6 +119,11 @@ def _validate(level: LevelData) -> None:
             raise ValueError(f"{r}: chain {i} has a direction outside 0-8: {c}")
         if c.segments < 1 or not (math.isfinite(c.squish) and 0 < c.squish <= 1):
             raise ValueError(f"{r}: chain {i} needs segments >= 1 and squish in (0, 1]: {c}")
+
+
+def _multiplier(v: float) -> float:
+    """1 stays an int, so maps with untouched arcs come out byte for byte as before."""
+    return 1 if v == 1 else v
 
 
 def _difficulty_json(level: LevelData, bpm: float, lights: Sequence[LightEvent]) -> dict:
@@ -133,8 +140,9 @@ def _difficulty_json(level: LevelData, bpm: float, lights: Sequence[LightEvent])
                       for b in sorted(level.bombs, key=lambda b: (b.time_s, b.x, b.y))],
         "obstacles": [{"b": beat(o.time_s), "x": o.x, "y": o.y, "d": beat(o.duration_s), "w": o.w, "h": o.h}
                       for o in sorted(level.obstacles, key=lambda o: (o.time_s, o.x, o.y))],
-        "sliders": [{"b": beat(a.time_s), "c": a.color, "x": a.x, "y": a.y, "d": a.d, "mu": 1,
-                     "tb": beat(a.tail_time_s), "tx": a.tx, "ty": a.ty, "tc": a.td, "tmu": 1, "m": 0}
+        "sliders": [{"b": beat(a.time_s), "c": a.color, "x": a.x, "y": a.y, "d": a.d, "mu": _multiplier(a.mu),
+                     "tb": beat(a.tail_time_s), "tx": a.tx, "ty": a.ty, "tc": a.td,
+                     "tmu": _multiplier(a.tmu), "m": 0}
                     for a in sorted(level.arcs, key=lambda a: (a.time_s, a.color, a.x, a.y))],
         "burstSliders": [{"b": beat(c.time_s), "x": c.x, "y": c.y, "c": c.color, "d": c.d,
                           "tb": beat(c.tail_time_s), "tx": c.tx, "ty": c.ty, "sc": c.segments, "s": c.squish}

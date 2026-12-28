@@ -515,6 +515,7 @@ def test_multi_level_decor_is_generated_per_level(models, tmp_path, monkeypatch)
     monkeypatch.setattr(G, "generate_decor", fake_decor)
     monkeypatch.setattr(  # shows in breaks would add walls of their own
         G, "add_shows", lambda *a, arcs, chains, obstacles, bombs: ShowResult(arcs, obstacles, bombs))
+    monkeypatch.setattr(G, "add_motifs", lambda *a, obstacles, **k: (obstacles, 0))
     res = generate_map(
         audio, levels=("Easy", "ExpertPlus"), styles=("tech",), seed=1,
         out_dir=tmp_path / "out", timing=models[0], pattern=models[1],
@@ -775,3 +776,21 @@ def test_tempo_change_drops_a_bomb_that_lands_on_an_arc():
     warp = SimpleNamespace(to_song=lambda t: t / 1.15)  # the song runs faster here
     G._to_song_time(lv, warp, 120.0)
     assert [round(b.time_s, 3) for b in lv.bombs] == [round(14.0 / 1.15, 3)]
+
+
+def test_tempo_change_drops_chains_and_walls_that_stop_fitting():
+    from types import SimpleNamespace
+
+    from bsmaker.formats.model import Chain
+
+    notes = [Note(10.0, 20.0, 1, 0, 0, 1), Note(10.26, 20.52, 1, 0, 0, 0)]
+    chain = Chain(10.0, 20.0, 0, 1, 0, 1, 10.02, 20.04, 1, 0, 3, 1.0)
+    near, far = Obstacle(9.0, 18.0, 0.89, 1.78, 1, 0, 1, 5), Obstacle(12.0, 24.0, 1.0, 2.0, 0, 0, 1, 5)
+    assert check_layers(notes, Layers((), (near, far), (), (chain,), (), False, 0)) == []
+    lv = SimpleNamespace(notes=notes, bombs=[], obstacles=[near, far], arcs=[], chains=[chain],
+                         measured_nps=0.0)
+    warp = SimpleNamespace(to_song=lambda t: t / 1.15)
+    G._to_song_time(lv, warp, 120.0)
+    assert lv.chains == [] and [round(o.time_s, 3) for o in lv.obstacles] == [round(12.0 / 1.15, 3)]
+    layers = Layers((), tuple(lv.obstacles), (), tuple(lv.chains), (), False, 0)
+    assert check_layers(lv.notes, layers) == []

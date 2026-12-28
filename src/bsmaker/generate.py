@@ -22,13 +22,15 @@ from bsmaker.formats.model import Arc, Bomb, Chain, Layers, Note, Obstacle
 from bsmaker.formats.writer import LevelData, write_map_multi
 from bsmaker.layers_generate import LayerModels, generate_decor, generate_lights
 from bsmaker.looks import parse_colors, resolve_look, song_key
-from bsmaker.models.ornaments.sample import OrnamentReport, sample_ornaments
+from bsmaker.models.ornaments.sample import OrnamentReport, sample_ornaments, soften_arcs
 from bsmaker.models.pattern.sample import LoadedPattern, SampleReport, sample_notes
 from bsmaker.models.timing.decode import LoadedTiming, TimingCurve, predict_events
+from bsmaker.motifs import add_motifs
 from bsmaker.phrase import plan_rhythm
 from bsmaker.playability.checker import Report, check, exact_events
 from bsmaker.playability.config import PlayabilityConfig
-from bsmaker.playability.layers import NoteIndex, bomb_mask_ok, bomb_on_arc, check_layers
+from bsmaker.playability.layers import (NoteIndex, bomb_mask_ok, bomb_on_arc, chain_ok, check_layers,
+                                        ornament_points, wall_ok, wall_on_ornament)
 from bsmaker.shows import add_shows
 
 MIN_AUDIO_S = 30.0
@@ -369,10 +371,14 @@ def _to_song_time(lv: _BuiltLevel, warp: Warp, bpm: float) -> None:
                 tail_time_s=at(a.tail_time_s), tail_beat=beat(a.tail_time_s))
         for a in slides
     ] for slides in (lv.arcs, lv.chains))
-    # a tempo change can move a bomb nearer to an arc or a swing
+    # a tempo change can move objects nearer to each other: a chain to the next note, a bomb to
+    # an arc or a swing, a wall to a note or an ornament
     idx = NoteIndex(lv.notes)
+    lv.chains = [c for c in lv.chains if chain_ok(c, idx)]
     lv.bombs = [b for b in lv.bombs if not bomb_on_arc(b, lv.arcs)
                 and bomb_mask_ok(1 << (b.y * 4 + b.x), idx, b.time_s)]
+    points = ornament_points(lv.bombs, lv.arcs, lv.chains)
+    lv.obstacles = [o for o in lv.obstacles if wall_ok(o, idx) and not wall_on_ornament(o, points)]
     lv.measured_nps = _measured_nps(lv.notes)
 
 
@@ -540,9 +546,16 @@ def generate_map(
             obstacles=lv.obstacles, bombs=lv.bombs,
         )
         lv.arcs, lv.obstacles, lv.bombs = shown.arcs, shown.obstacles, shown.bombs
+        lv.arcs = soften_arcs(lv.arcs, lv.target_nps, base_grid.bpm)
+        lv.obstacles, motifs = add_motifs(
+            lv.notes, mel, base_grid.bpm, lv.grid.offset_s, duration_s, decor_level, seed,
+            lv.target_nps, styles, arcs=lv.arcs, chains=lv.chains, obstacles=lv.obstacles,
+            bombs=lv.bombs, shows=shown.shows,
+        )
         kinds = [show.kind for show in shown.shows]
         lv.decor_report = {**lv.decor_report, **{f"shows_{k}": kinds.count(k)
-                                                 for k in ("arcs", "walls", "bombs")}}
+                                                 for k in ("arcs", "walls", "bombs")},
+                           "motifs": motifs}
         tracker.emit("layers", 80 + int(round(6 * (i + 1) / len(built))))
     decor_rep = _merge_decor_reports([lv.decor_report for lv in built])
 

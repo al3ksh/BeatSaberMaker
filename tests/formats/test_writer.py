@@ -180,6 +180,15 @@ def test_palette_is_written_like_in_real_maps(tmp_path):
     assert [d.rank for d in m.difficulties] == ["Easy", "Expert"]
 
 
+def test_arc_multipliers_roundtrip_and_default_to_int(tmp_path):
+    arcs = [Arc(**_A), Arc(**{**_A, "time_s": 1.5, "mu": 0.5, "tmu": 0.0})]
+    folder = _multi(tmp_path, [LevelData("Expert", 16.0, 0.0, [], arcs=arcs)])
+    text = (folder / "ExpertStandard.dat").read_text(encoding="utf-8")
+    assert '"mu": 1, ' in text and '"tmu": 1, ' in text
+    lay = read_map(folder, layers=True).difficulties[0].layers
+    assert [(a.mu, a.tmu) for a in lay.arcs] == [(1.0, 1.0), (0.5, 0.0)]
+
+
 def test_object_beats_are_ignored(tmp_path):
     lv = LevelData("Expert", 16.0, 0.0, [], bombs=[Bomb(1.0, 99.0, 1, 1)])
     folder = write_map_multi(tmp_path / "BSM - b", title="T", artist="A", bpm=60.0, levels=[lv],
@@ -237,6 +246,9 @@ _NAN, _INF = float("nan"), float("inf")
     ({"arcs": [Arc(**{**_A, "td": -1})]}, "arc 0"),
     ({"arcs": [Arc(**{**_A, "tail_time_s": _NAN})]}, "arc 0"),
     ({"arcs": [Arc(**_A), Arc(**{**_A, "time_s": -1.0})]}, "arc 1"),
+    ({"arcs": [Arc(**{**_A, "mu": -0.1})]}, "arc 0"),
+    ({"arcs": [Arc(**{**_A, "tmu": 2.1})]}, "arc 0"),
+    ({"arcs": [Arc(**{**_A, "mu": float("nan")})]}, "arc 0"),
     ({"chains": [Chain(**{**_C, "d": 9})]}, "chain 0"),
     ({"chains": [Chain(**{**_C, "segments": 0})]}, "chain 0"),
     ({"chains": [Chain(**{**_C, "squish": 0.0})]}, "chain 0"),

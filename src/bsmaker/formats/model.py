@@ -48,6 +48,8 @@ class Arc:
     tx: int
     ty: int
     td: int
+    mu: float = 1.0  # control point lengths at head and tail: below 1 flattens the curve
+    tmu: float = 1.0
 
 
 @dataclass(frozen=True)

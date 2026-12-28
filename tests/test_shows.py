@@ -1,11 +1,15 @@
+import random
+
 import numpy as np
 import pytest
 
+from bsmaker.audio.beats import felt_beat_s
 from bsmaker.formats.events import FRAMES_PER_SECOND
 from bsmaker.formats.model import Arc, Bomb, Chain, Layers, Note, Obstacle
 from bsmaker.playability.layers import check_layers, wall_cells
 from bsmaker.shows import (
-    _PATTERNS, _TUNNELS, MAX_STEP_S, MIN_BREAK_S, MIN_WALL_STEP_S, SHOW_SPACING_S, add_shows, map_energy)
+    _PATTERNS, _TUNNELS, MAX_STEP_S, MIN_BREAK_S, MIN_WALL_STEP_S, SHOW_SPACING_S, Sound, _pattern_walls,
+    add_shows, map_energy)
 
 BPM = 120.0
 REACTION = 0.7
@@ -122,7 +126,7 @@ def test_silent_break_stays_empty():
 
 def test_quiet_break_gets_no_bombs():
     notes = song([(30.0, 36.0)])
-    sound = mel(parts=[(30.0, 36.0, -2.0)])
+    sound = mel(parts=[(30.0, 36.0, -3.7)])
     assert all(run(notes, sound, seed=s).shows[0].kind != "bombs" for s in range(20))
 
 
@@ -247,3 +251,39 @@ def test_walls_around_an_arc_stay_beside_the_track():
     for r in framed:
         for a in r.arcs:
             assert not any(wall_cells(o) and a.time_s < o.time_s < a.tail_time_s for o in r.obstacles)
+
+
+def test_silent_breaks_do_not_use_up_the_limit():
+    # the two longest breaks are silent; level 1 allows one show in two minutes
+    notes = song([(10.0, 18.0), (40.0, 47.0), (70.0, 73.0)])
+    sound = mel(parts=[(10.0, 18.0, -9.0), (40.0, 47.0, -9.0)])
+    assert [s.start_s for s in run(notes, sound, level=1).shows] == [70.0]
+
+
+def test_breaks_quieter_than_the_whole_song_can_still_have_bombs():
+    notes, sound = song(BREAKS), mel(parts=[(a, b, -1.5) for a, b in BREAKS])
+    kinds = [s.kind for k in range(40) for s in run(notes, sound, seed=k, nps=6.0).shows]
+    assert kinds.count("bombs") / len(kinds) > 0.1
+
+
+@pytest.mark.parametrize("bpm", [60.0, 75.0, 90.0, 120.0, 174.0, 218.0])
+def test_patterns_keep_their_shape_at_any_tempo(bpm):
+    beat_s = felt_beat_s(bpm)
+    sound = Sound(mel(), 0.0, 120.0)
+    rng = random.Random(0)
+    walls = _pattern_walls("countdown", 0.0, 8.0, beat_s, beat_s, 0.0, sound, rng)
+    t = sorted({w[0] for w in walls})
+    gaps = [b - a for a, b in zip(t, t[1:])]
+    assert gaps[0] > 1.9 * gaps[-1] and max(gaps) <= MAX_STEP_S + 1e-6 and min(gaps) >= MIN_WALL_STEP_S - 1e-6
+    assert all(a[2] <= g for a, g in zip(sorted(walls)[::2], gaps))
+    for name in ("canopy", "gates"):
+        t = sorted({w[0] for w in _pattern_walls(name, 0.0, 6.0, 0.8, beat_s, 0.0, sound, rng)})
+        assert max(b - a for a, b in zip(t, t[1:])) <= MAX_STEP_S + 1e-6
+
+
+def test_a_short_break_never_gets_a_single_wall_on_one_side():
+    notes = song([(10.0, 13.5), (40.0, 43.0)])
+    for seed in range(60):
+        for show in (r := run(notes, mel(), seed=seed, nps=1.0, bpm=90.0)).shows:
+            if show.name.endswith("handover"):
+                assert len({w.time_s for w in r.obstacles if show.start_s < w.time_s < show.end_s}) >= 2

@@ -51,12 +51,12 @@ MIN_SLOTS = 3
 MIN_LONG_S = 1.0  # a single long wall has to last this long
 WALL_SHARE = 0.6  # length of a wall, in steps
 LONG_SHARE = 0.92
+COUNTDOWN_MAX_S = 0.35
 SILENT_DROP = 4.0  # natural-log power below the song's median: nothing is playing
-LOUD_RANK = 0.5  # share of the song that is quieter
+MIN_BOMB_LOUDNESS = 0.15  # 0 is nearly silent, 1 as loud as the song's median
 RISE = 0.5  # last third of the break louder than the first by this much (natural-log power)
 
 MIN_BOMB_ENERGY = 0.2  # of the map, not of the break: easy maps get no bomb tunnels
-FRAMED_ARCS = 0.5  # share of long arcs with walls along the track
 
 Shape = tuple[int, int, int, int]  # x, y, w, h
 Cell = tuple[int, int]
@@ -80,12 +80,11 @@ _CYCLES: dict[str, tuple[tuple[Shape, ...], ...]] = {
 class _Pattern:
     energy: tuple[float, float]  # where it fits
     rising: bool = False  # only for music that builds up
-    long: bool = False  # walls that last, instead of beats
 
 
 _PATTERNS = {
-    "rails": _Pattern((0.0, 0.75), long=True),
-    "handover": _Pattern((0.0, 0.7), long=True),
+    "rails": _Pattern((0.0, 0.75)),
+    "handover": _Pattern((0.0, 0.7)),
     "canopy": _Pattern((0.0, 0.5)),
     "low_wave": _Pattern((0.0, 0.65)),
     "low_steps": _Pattern((0.0, 0.65)),
@@ -99,7 +98,7 @@ _PATTERNS = {
 }
 _OUTSIDE = ("rails", "handover", "low_wave", "ribbons", "stairs", "countdown")  # beside the note columns
 _RAIL_HEIGHTS = (1, 2, 5)
-_COUNTDOWN_BEATS = (0.25, 0.25, 0.25, 0.25, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0)  # gaps, from the last wall back
+_COUNTDOWN = (1, 1, 1, 1, 2, 2, 4, 4, 4, 4)  # gaps from the last wall back, in the shortest step
 _STYLE_ENERGY = {"speed": 0.15, "challenge": 0.15, "tech": 0.05, "dance": -0.05, "accuracy": -0.1}
 _STYLE_LIKES = {"tech": ("zipper", "corridor", "countdown"), "dance": ("ribbons", "low_wave", "handover"),
                 "speed": ("pulses", "gates", "zipper"), "accuracy": ("rails", "canopy", "stairs")}
@@ -128,14 +127,14 @@ class ShowResult:
     shows: tuple[Show, ...] = ()
 
 
-class _Sound:
+class Sound:
     """How loud the song is, and where its hits are."""
 
     def __init__(self, mel: np.ndarray, first_s: float, last_s: float) -> None:
         mel = np.asarray(mel, dtype=np.float32)
         self.level = mel.mean(axis=1) if mel.size else np.zeros(0, np.float32)
         self.env = onset_envelope(mel) if mel.size else np.zeros(0, np.float32)
-        self.played = np.sort(self._cut(self.level, first_s, last_s))
+        self.played = self._cut(self.level, first_s, last_s)
         env = self._cut(self.env, first_s, last_s)
         inner = env[1:-1]
         peaks = inner[(inner > env[:-2]) & (inner >= env[2:]) & (inner > 0)] if env.size > 2 else env[:0]
@@ -146,15 +145,18 @@ class _Sound:
         return values[max(int(t0 * FRAMES_PER_SECOND), 0):max(int(t1 * FRAMES_PER_SECOND) + 1, 0)]
 
     def describe(self, t0: float, t1: float) -> tuple[bool, float, bool]:
-        """(silent, share of the song that is quieter, building up)"""
+        """(silent, loudness from 0 to 1, building up)
+
+        The loudness is measured from the song's median: breaks are quieter than nearly all the rest
+        of a song, so a rank among its frames would call every break quiet."""
         part = self._cut(self.level, t0, t1)
         if part.size < 3 or not self.played.size:
             return True, 0.0, False
         mean = float(part.mean())
         third = part.size // 3
-        silent = mean < float(np.median(self.played)) - SILENT_DROP
-        rank = float(np.searchsorted(self.played, mean)) / self.played.size
-        return silent, rank, float(part[-third:].mean() - part[:third].mean()) > RISE
+        drop = float(np.median(self.played)) - mean
+        loudness = min(max(1.0 - drop / SILENT_DROP, 0.0), 1.0)
+        return drop > SILENT_DROP, loudness, float(part[-third:].mean() - part[:third].mean()) > RISE
 
     def strength(self, t: float) -> int:
         """0: no hit at this time, 1: a hit, 2: a big one."""
@@ -163,9 +165,11 @@ class _Sound:
         return 2 if top >= self.big_hit else 1 if top >= self.hit else 0
 
 
-def _breaks(times: Sequence[float], duration_s: float, level: int) -> list[tuple[float, float]]:
+def _breaks(times: Sequence[float], duration_s: float, level: int, sound: Sound
+            ) -> list[tuple[float, float]]:
     """The breaks to fill: the longest first, some seconds apart, a limited number per minute."""
-    gaps = [(a, b) for a, b in zip(times, times[1:]) if b - a >= MIN_BREAK_S]
+    gaps = [(a, b) for a, b in zip(times, times[1:])
+            if b - a >= MIN_BREAK_S and not sound.describe(a, b)[0]]
     limit = max(1, round(SHOWS_PER_MINUTE[min(level, 3)] * duration_s / 60.0))
     chosen: list[tuple[float, float]] = []
     for a, b in sorted(gaps, key=lambda g: (g[0] - g[1], g[0])):
@@ -225,7 +229,8 @@ def map_energy(nps: float, styles: Sequence[str] = ()) -> float:
 
 
 def _step(energy: float, beat_s: float, least_s: float, rng: random.Random) -> float:
-    """Seconds between two parts of a pattern: whole beats when calm, quarters when wild."""
+    """Seconds between two parts of a pattern: whole beats when calm, halves or quarters (where
+    `least_s` allows them) when wild."""
     beats = rng.choice((1.0, 0.5) if energy < 0.3 else (0.5, 0.5, 1.0) if energy < 0.6
                        else (0.25, 0.5))
     step_s = beats * beat_s
@@ -237,7 +242,7 @@ def _step(energy: float, beat_s: float, least_s: float, rng: random.Random) -> f
 
 
 def _pattern_walls(name: str, t0: float, t1: float, step_s: float, beat_s: float, offset_s: float,
-                   sound: _Sound, rng: random.Random) -> list[tuple[float, Shape, float]]:
+                   sound: Sound, rng: random.Random) -> list[tuple[float, Shape, float]]:
     """(time, shape, length) of every wall of a pattern between two times."""
     out: list[tuple[float, Shape, float]] = []
     if name == "rails":
@@ -249,27 +254,34 @@ def _pattern_walls(name: str, t0: float, t1: float, step_s: float, beat_s: float
     if name == "handover":
         while step_s < 0.7:
             step_s *= 2
+        if 2 * step_s > t1 - t0:  # one lonely wall is no handover
+            step_s /= 2
         share = LONG_SHARE
     else:
         share = WALL_SHARE
+        if () in _CYCLES.get(name, ()) and 2 * step_s > MAX_STEP_S:
+            step_s /= 2  # every other step is empty
     slots = _slots(t0, t1 - share * step_s, step_s, offset_s)
     if name == "countdown":
         # walls that come quicker and grow towards the next note
-        grid = _slots(t0, t1 - share * MIN_WALL_STEP_S, beat_s / 2, offset_s)
+        least = beat_s
+        while least / 2 >= MIN_WALL_STEP_S:
+            least /= 2
+        grid = _slots(t0, t1 - share * least, beat_s / 2, offset_s)
         if not grid:
             return out
-        times = [grid[-1]]
-        for gap in _COUNTDOWN_BEATS:
-            gap_s = gap * beat_s
-            while gap_s < MIN_WALL_STEP_S:
-                gap_s *= 2
-            if times[-1] - gap_s < t0:
+        walls = [(grid[-1], share * least)]
+        for steps in _COUNTDOWN:
+            gap_s = steps * least
+            while gap_s > MAX_STEP_S:
+                gap_s /= 2
+            if walls[-1][0] - gap_s < t0:
                 break
-            times.append(times[-1] - gap_s)
-        times.reverse()
-        for k, t in enumerate(times):
-            h = 1 + k * 4 // max(len(times) - 1, 1)
-            out.extend((t, (x, 0, 1, h), share * MIN_WALL_STEP_S) for x in (-1, 4))
+            walls.append((walls[-1][0] - gap_s, min(share * gap_s, COUNTDOWN_MAX_S)))
+        walls.reverse()
+        for k, (t, length) in enumerate(walls):
+            h = 1 + k * 4 // max(len(walls) - 1, 1)
+            out.extend((t, (x, 0, 1, h), length) for x in (-1, 4))
         return out
     side = 0
     for k, t in enumerate(slots):
@@ -313,7 +325,7 @@ def add_shows(notes: Sequence[Note], mel: np.ndarray, bpm: float, offset_s: floa
     if level <= 0 or bpm <= 0 or len(notes) < 2:
         return ShowResult(arcs, obstacles, bombs)
     idx = NoteIndex(notes)
-    sound = _Sound(mel, idx.times[0], idx.times[-1])
+    sound = Sound(mel, idx.times[0], idx.times[-1])
     beat_s = felt_beat_s(bpm)
     song = f"{seed}/{duration_s:.2f}/{bpm:.2f}"  # the seed alone would repeat itself in every song
     taste = _favourites(random.Random(song), styles)
@@ -326,35 +338,38 @@ def add_shows(notes: Sequence[Note], mel: np.ndarray, bpm: float, offset_s: floa
         fresh = [n for n in names if n != last_name] or list(names)
         return rng.choices(fresh, [taste[n] for n in fresh])[0]
 
-    for a, b in _breaks(idx.times, duration_s, level):
-        silent, rank, rising = sound.describe(a, b)
-        if silent:
-            continue
+    for a, b in _breaks(idx.times, duration_s, level, sound):
+        _, loudness, rising = sound.describe(a, b)
         # duck walls are gameplay: they stay, and nothing else joins them
         if any(o.w > 2 and _overlaps(o.time_s, o.time_s + o.duration_s, a, b) for o in obstacles):
             continue
-        energy = 0.65 * base_energy + 0.35 * rank
+        energy = 0.75 * base_energy + 0.25 * loudness
         under_arc = any(_overlaps(r.time_s, r.tail_time_s, a + 0.2, b - 0.2) for r in arcs)
         start = max(a, b - MAX_SHOW_S)
 
         def walls(frame: bool = False) -> tuple[str, list[Obstacle]]:
-            names = [n for n, p in _PATTERNS.items() if p.rising <= rising
-                     and (n in _OUTSIDE if frame else p.energy[0] <= energy <= p.energy[1])]
-            if rising:  # music that builds up asks for a pattern that does
-                names = [n for n in names if _PATTERNS[n].rising]
-            name = pick(names)
-            made = _pattern_walls(
-                name, start + WALL_AFTER_S, b - max(WALL_BEFORE_S, 0.9 * reaction_s),
-                _step(energy, beat_s, MIN_WALL_STEP_S, rng), beat_s, offset_s, sound, rng)
-            if rng.randrange(2):
-                made = [(t, (4 - x - w, y, w, h), d) for t, (x, y, w, h), d in made]
+            beside = frame or under_arc
+            allowed = [n for n, p in _PATTERNS.items()
+                       if p.rising <= rising and (n in _OUTSIDE or not beside)]
+            names = [n for n in allowed
+                     if _PATTERNS[n].energy[0] <= energy <= _PATTERNS[n].energy[1]] or allowed
             points = ornament_points(arcs=arcs, chains=chains)
-            out = [Obstacle(t, t * bpm / 60.0, d, d * bpm / 60.0, *shape) for t, shape, d in made]
-            out = [w for w in out
-                   if wall_ok(w, idx) and not wall_on_ornament(w, points)
-                   and not (wall_cells(w) and (under_arc or w.time_s < start + BOMB_AFTER_S))]
-            enough = len({w.time_s for w in out}) >= (1 if _PATTERNS[name].long else MIN_SLOTS)
-            return name, out if enough else []
+            while names:  # a pattern that does not fit this break leaves it to another one
+                # music that builds up asks for a pattern that does
+                name = pick([n for n in names if _PATTERNS[n].rising] or names)
+                names.remove(name)
+                made = _pattern_walls(
+                    name, start + WALL_AFTER_S, b - max(WALL_BEFORE_S, 0.9 * reaction_s),
+                    _step(energy, beat_s, MIN_WALL_STEP_S, rng), beat_s, offset_s, sound, rng)
+                if rng.randrange(2):
+                    made = [(t, (4 - x - w, y, w, h), d) for t, (x, y, w, h), d in made]
+                out = [Obstacle(t, t * bpm / 60.0, d, d * bpm / 60.0, *shape) for t, shape, d in made]
+                out = [w for w in out
+                       if wall_ok(w, idx) and not wall_on_ornament(w, points)
+                       and not (wall_cells(w) and (under_arc or w.time_s < start + BOMB_AFTER_S))]
+                if len({w.time_s for w in out}) >= {"rails": 1, "handover": 2}.get(name, MIN_SLOTS):
+                    return name, out
+            return "", []
 
         options: list[tuple[str, str, float, list]] = []  # kind, name, weight, objects
         long_arcs = _long_arcs(idx.notes, a, b, arcs, chains, idx)
@@ -363,8 +378,8 @@ def add_shows(notes: Sequence[Note], mel: np.ndarray, bpm: float, offset_s: floa
         if b - a >= MIN_WALL_BREAK_S:
             name, made = walls()
             if made:
-                options.append(("walls", name, 1.5 + 1.5 * energy, made))
-        if (not under_arc and b - a >= MIN_BOMB_BREAK_S and rank >= LOUD_RANK
+                options.append(("walls", name, 1.0 + 2.0 * energy, made))
+        if (not under_arc and b - a >= MIN_BOMB_BREAK_S and loudness >= MIN_BOMB_LOUDNESS
                 and base_energy > MIN_BOMB_ENERGY):
             step_s = _step(energy, beat_s, MIN_BOMB_STEP_S, rng)
             slots = _slots(start + BOMB_AFTER_S, b - max(BOMB_BEFORE_S, reaction_s), step_s, offset_s)
@@ -373,7 +388,7 @@ def add_shows(notes: Sequence[Note], mel: np.ndarray, bpm: float, offset_s: floa
             tunnel = [Bomb(t, t * bpm / 60.0, x, y) for k, t in enumerate(slots)
                       for x, y in rings[k % len(rings)] if bomb_mask_ok(1 << (y * 4 + x), idx, t)]
             if len({q.time_s for q in tunnel}) > MIN_SLOTS:
-                options.append(("bombs", name, 3.0 * base_energy - 0.5, tunnel))
+                options.append(("bombs", name, (2.4 * base_energy - 0.4) * (0.4 + 0.6 * loudness), tunnel))
         if not options:
             continue
         weights = [w * (0.3 if kind == last_kind else 1.0) for kind, _, w, _ in options]
@@ -387,7 +402,7 @@ def add_shows(notes: Sequence[Note], mel: np.ndarray, bpm: float, offset_s: floa
             # the sabers follow the arcs: no bomb near them, no wall in the note columns
             bombs = [q for q in bombs if not bomb_on_arc(q, objects)]
             frame: list[Obstacle] = []
-            if b - a >= MIN_WALL_BREAK_S and rng.random() < FRAMED_ARCS:
+            if b - a >= MIN_WALL_BREAK_S and rng.random() < 0.25 + 0.5 * energy:
                 frame_name, frame = walls(frame=True)
                 if frame:
                     name = f"arcs+{frame_name}"
