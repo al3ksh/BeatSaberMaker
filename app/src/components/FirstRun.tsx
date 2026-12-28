@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { ArrowRight, CheckCircle2, Download, FolderOpen } from "lucide-react";
-import appIcon from "../assets/icon.png";
 import { EN } from "../i18n/en";
 import type { EngineInfo, EnginePackProgress, Settings, StartupState } from "../types";
-import { Badge, Button, Card, ProgressBar } from "./ui/primitives";
+import { Screen } from "./layout";
+
+const F = EN.firstRun;
 
 export interface FirstRunProps {
   startup: StartupState;
@@ -47,7 +47,7 @@ export function FirstRun({ startup, onComplete }: FirstRunProps) {
         setFolderError(null);
       }
     } catch {
-      setDownloadError(EN.firstRun.errorDownload);
+      setDownloadError(F.errorDownload);
     } finally {
       setDownloading(false);
     }
@@ -55,7 +55,7 @@ export function FirstRun({ startup, onComplete }: FirstRunProps) {
 
   async function handlePickFolder() {
     setFolderError(null);
-    const picked = await window.bsm.pickFolder(EN.firstRun.folderLabel);
+    const picked = await window.bsm.pickFolder(F.folderLabel);
     if (!picked) return;
     const res = await window.bsm.validateCustomLevels(picked);
     if (res.valid && res.resolvedPath) {
@@ -65,7 +65,7 @@ export function FirstRun({ startup, onComplete }: FirstRunProps) {
     } else {
       setFolder(picked);
       setFolderValid(false);
-      setFolderError(EN.firstRun.invalidFolder);
+      setFolderError(F.invalidFolder);
     }
   }
 
@@ -81,87 +81,78 @@ export function FirstRun({ startup, onComplete }: FirstRunProps) {
   }
 
   return (
-    <div className="h-screen overflow-hidden bg-zinc-950 bg-[radial-gradient(ellipse_80%_45%_at_50%_0%,rgba(39,39,42,0.28),transparent)] text-zinc-100 flex items-center justify-center p-6">
-      <Card className="w-full max-w-xl p-6 space-y-5">
-        <div className="flex items-start gap-3.5">
-          <img
-            src={appIcon}
-            alt={EN.appName}
-            className="h-11 w-11 rounded-xl shadow-sm shrink-0"
-          />
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight">{EN.firstRun.title}</h1>
-            <p className="text-sm text-zinc-400 mt-0.5">{EN.firstRun.subtitle}</p>
+    <div className="shell">
+      <header className="top">
+        <span className="logo" aria-hidden="true">
+          <i />
+          <i />
+        </span>
+        <span>{EN.appName}</span>
+      </header>
+      <Screen
+        aside={
+          <div className="end">
+            <button
+              type="button"
+              className="btn pri"
+              disabled={!engineReady || !folderValid || saving}
+              onClick={handleContinue}
+            >
+              {EN.common.next}
+            </button>
           </div>
-        </div>
-
-        <div className="rounded-xl bg-zinc-950/70 border border-zinc-800 p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-medium text-zinc-200">1. AI Engine</span>
-            {engineReady ? (
-              <Badge variant="emerald">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                {EN.firstRun.engineReady}
-              </Badge>
-            ) : (
-              <Button
-                onClick={handleDownloadEngine}
-                disabled={downloading}
-                size="sm"
-              >
-                <Download className="h-4 w-4" />
-                {EN.firstRun.downloadEngine}
-              </Button>
+        }
+      >
+        <h1>{F.title}</h1>
+        <p className="d wrap mb-5">{F.subtitle}</p>
+        <div className="set wide">
+          <span>{F.engineLabel}</span>
+          <div className="min-w-0">
+            {engineReady && <p className="text-sm">{F.engineReady}</p>}
+            {downloading && packProgress && (
+              <>
+                <p className="facts">
+                  <span>{F.stages[packProgress.stage]}</span>
+                  <span>{packProgress.pct}%</span>
+                </p>
+                <div
+                  className="bar !my-1"
+                  role="progressbar"
+                  aria-valuenow={packProgress.pct}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                >
+                  <i style={{ width: `${packProgress.pct}%` }} />
+                </div>
+              </>
             )}
+            {downloadError && <p className="error">{downloadError}</p>}
           </div>
-
-          {downloading && packProgress && (
-            <div className="space-y-1.5">
-              <div className="flex justify-between text-xs text-zinc-400">
-                <span>{EN.firstRun.stages[packProgress.stage]}</span>
-                <span className="font-mono">{packProgress.pct}%</span>
-              </div>
-              <ProgressBar pct={packProgress.pct} />
-            </div>
-          )}
-
-          {downloadError && (
-            <p className="text-xs text-red-400">{downloadError}</p>
+          {!engineReady && (
+            <button
+              type="button"
+              className="btn small"
+              disabled={downloading}
+              onClick={handleDownloadEngine}
+            >
+              {F.downloadEngine}
+            </button>
           )}
         </div>
-
-        <div className="rounded-xl bg-zinc-950/70 border border-zinc-800 p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-sm font-medium text-zinc-200">
-              2. {EN.firstRun.folderLabel}
-            </span>
-            <Button variant="secondary" size="sm" onClick={handlePickFolder}>
-              <FolderOpen className="h-4 w-4" />
-              {EN.firstRun.pickFolder}
-            </Button>
+        <div className="set wide border-b border-[color:var(--line)]">
+          <span>{F.folderLabel}</span>
+          <div className="min-w-0">
+            <p className="text-sm break-all">{folder || F.folderPlaceholder}</p>
+            {info?.detected_custom_levels && folder === info.detected_custom_levels && (
+              <p className="d wrap">{F.detectedHint}</p>
+            )}
+            {folderError && <p className="error">{folderError}</p>}
           </div>
-
-          <div className="rounded-lg bg-zinc-900 border border-zinc-800 px-3 py-2 text-xs font-mono text-zinc-300 break-all">
-            {folder || EN.firstRun.folderPlaceholder}
-          </div>
-
-          {info?.detected_custom_levels && folder === info.detected_custom_levels && (
-            <p className="text-xs text-emerald-400">{EN.firstRun.detectedHint}</p>
-          )}
-          {folderError && <p className="text-xs text-red-400">{folderError}</p>}
+          <button type="button" className="btn small" onClick={handlePickFolder}>
+            {F.pickFolder}
+          </button>
         </div>
-
-        <div className="flex justify-end">
-          <Button
-            size="lg"
-            disabled={!engineReady || !folderValid || saving}
-            onClick={handleContinue}
-          >
-            <span>{EN.common.next}</span>
-            <ArrowRight className="h-4 w-4" />
-          </Button>
-        </div>
-      </Card>
+      </Screen>
     </div>
   );
 }

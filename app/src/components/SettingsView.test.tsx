@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { SettingsModal } from "./SettingsModal";
+import { SettingsView } from "./SettingsView";
 
-describe("SettingsModal", () => {
+describe("SettingsView", () => {
   it("shows CPU note when CUDA unavailable and wires save, updates, and logs", async () => {
     const saveSettings = vi.fn(async (p: { device?: "auto" | "cuda" | "cpu" }) => ({
       customLevels: "C:\\CL",
@@ -22,8 +22,7 @@ describe("SettingsModal", () => {
       installUpdate: vi.fn(),
     };
     render(
-      <SettingsModal
-        open
+      <SettingsView
         settings={{
           customLevels: "C:\\CL",
           device: "auto",
@@ -43,7 +42,6 @@ describe("SettingsModal", () => {
         }}
         appVersion="0.1.0"
         updateStatus={{ state: "idle" }}
-        onClose={() => {}}
         onSettingsSaved={() => {}}
       />,
     );
@@ -52,7 +50,8 @@ describe("SettingsModal", () => {
     expect(openLogs).toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /check for updates/i }));
     expect(checkForUpdates).toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: /cpu/i }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Generate on" }));
+    fireEvent.click(screen.getByRole("button", { name: "CPU" }));
     await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ device: "cpu" }));
   });
 });

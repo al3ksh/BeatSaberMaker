@@ -46,7 +46,7 @@ function createWindow(): BrowserWindow {
     height: 740,
     minWidth: 880,
     minHeight: 640,
-    backgroundColor: "#09090b",
+    backgroundColor: "#25232c",
     // Shown on ready-to-show so the window never paints a blank (white) frame first.
     show: false,
     title: "BeatSaberMaker",

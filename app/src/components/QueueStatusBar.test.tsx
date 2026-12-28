@@ -39,74 +39,35 @@ function makeItem(overrides: Partial<QueueItem> & { id: string }): QueueItem {
 }
 
 describe("QueueStatusBar", () => {
-  it("shows active progress and waiting counts when queue is non-empty, hides when empty, and opens queue tab on click", () => {
+  it("shows the running map with its progress and opens the queue", () => {
     const onOpenQueue = vi.fn();
-    const onCancelActive = vi.fn();
-
     const { container, rerender } = render(
-      <QueueStatusBar
-        items={[]}
-        onOpenQueue={onOpenQueue}
-        onCancelActive={onCancelActive}
-      />,
+      <QueueStatusBar items={[]} onOpenQueue={onOpenQueue} />,
     );
     expect(container).toBeEmptyDOMElement();
 
-    const items: QueueItem[] = [
-      makeItem({
-        id: "a1",
-        status: "running",
-        request: {
-          sourceType: "youtube",
-          sourcePathOrUrl: "https://youtube.com/watch?v=ghost",
-          title: "GHOST",
-          artist: "Camellia",
-          coverPath: null,
-          config: BASE_CONFIG,
-        },
-        progress: { stage: "notes", pct: 54 },
-      }),
-      makeItem({ id: "w1", status: "waiting" }),
-      makeItem({ id: "w2", status: "waiting" }),
-      makeItem({ id: "d1", status: "done" }),
-      makeItem({ id: "f1", status: "failed", errorCode: "internal" }),
-    ];
-
     rerender(
       <QueueStatusBar
-        items={items}
+        items={[
+          makeItem({ id: "w1" }),
+          makeItem({ id: "a1", status: "running", progress: { stage: "notes", pct: 54 } }),
+        ]}
         onOpenQueue={onOpenQueue}
-        onCancelActive={onCancelActive}
       />,
     );
-
-    expect(screen.getByText("GHOST")).toBeInTheDocument();
-    expect(screen.getByText(/54%/)).toBeInTheDocument();
+    expect(screen.getByText("Track a1")).toBeInTheDocument();
     expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "54");
-    expect(screen.getByText(/\+2 waiting/i)).toBeInTheDocument();
-    expect(screen.getByText(/1 done/i)).toBeInTheDocument();
-    expect(screen.getByText(/1 failed/i)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /cancel/i }));
-    expect(onCancelActive).toHaveBeenCalledWith("a1");
-
     fireEvent.click(screen.getByRole("button", { name: /open queue/i }));
     expect(onOpenQueue).toHaveBeenCalled();
   });
 
-  it("renders summary counts without cancel button when no active item is running", () => {
-    const onOpenQueue = vi.fn();
-    render(
+  it("stays out of the way when nothing is running", () => {
+    const { container } = render(
       <QueueStatusBar
-        items={[makeItem({ id: "d1", status: "done" })]}
-        onOpenQueue={onOpenQueue}
-        onCancelActive={vi.fn()}
+        items={[makeItem({ id: "d1", status: "done" }), makeItem({ id: "w1" })]}
+        onOpenQueue={vi.fn()}
       />,
     );
-
-    expect(screen.queryByRole("button", { name: /cancel/i })).not.toBeInTheDocument();
-    expect(screen.getByText(/1 done/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /open queue/i }));
-    expect(onOpenQueue).toHaveBeenCalled();
+    expect(container).toBeEmptyDOMElement();
   });
 });

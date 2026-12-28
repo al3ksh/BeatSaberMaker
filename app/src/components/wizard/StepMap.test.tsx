@@ -4,7 +4,7 @@ import { ENVIRONMENT_LABELS_EN } from "../../i18n/en";
 import { PACK_DEFAULT_CONFIG, StepMap } from "./StepMap";
 
 describe("StepMap", () => {
-  it("defaults to Pakiet, supports Własne controls and shows saved seed on regenerate", () => {
+  it("holds seed and rule-based lights under Advanced and shows the saved seed", () => {
     const onChange = vi.fn();
     const onGenerate = vi.fn();
     render(
@@ -64,12 +64,63 @@ describe("StepMap", () => {
       />,
     );
     const select = screen.getByRole("combobox", { name: "Colors" });
-    expect(select).toHaveTextContent("Auto (varies by song)");
+    expect(select).toHaveTextContent("Auto, varies by song");
     fireEvent.click(select);
     expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
-      "Auto (varies by song)",
+      "Auto, varies by song",
       "Game default (red / blue)",
     ]);
+  });
+
+  it("offers the engine's environments, naming unknown ones after their key", () => {
+    render(
+      <StepMap
+        config={PACK_DEFAULT_CONFIG}
+        environments={["NiceEnvironment", "PyroEnvironment", "FutureEnvironment"]}
+        isRegenerate={false}
+        onChange={vi.fn()}
+        onBack={vi.fn()}
+        onGenerate={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("combobox", { name: "Environment" }));
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Auto, varies by song",
+      "Nice",
+      "Fall Out Boy",
+      "Future",
+    ]);
+  });
+
+  it("ticks Hard, Expert and Expert+ at first and keeps at least one level", () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <StepMap
+        config={PACK_DEFAULT_CONFIG}
+        isRegenerate={false}
+        onChange={onChange}
+        onBack={vi.fn()}
+        onGenerate={vi.fn()}
+      />,
+    );
+    const pressed = screen
+      .getAllByRole("button", { pressed: true })
+      .filter((b) => b.classList.contains("lv"))
+      .map((b) => b.querySelector(".t")?.textContent);
+    expect(pressed).toEqual(["Hard", "Expert", "Expert+"]);
+
+    rerender(
+      <StepMap
+        config={{ ...PACK_DEFAULT_CONFIG, levels: ["Hard"] }}
+        isRegenerate={false}
+        onChange={onChange}
+        onBack={vi.fn()}
+        onGenerate={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^hard/i }));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByText("Keep at least one level")).toBeInTheDocument();
   });
 
   it("shows Add to Queue when not regenerating", () => {

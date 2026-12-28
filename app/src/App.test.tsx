@@ -169,14 +169,14 @@ describe("App queue integration", () => {
     act(() => {
       queueProgressCb?.({ id: "q1", stage: "layers", pct: 75 });
     });
-    expect(screen.getByText(/75%/)).toBeInTheDocument();
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "75");
 
     fireEvent.click(screen.getByRole("button", { name: /open queue/i }));
     expect(screen.queryByTestId("queue-status-bar")).not.toBeInTheDocument();
     expect(screen.getByTestId("queue-section-now")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: new RegExp(EN.nav.library, "i") }));
-    expect(await screen.findByText("GHOST")).toBeInTheDocument();
+    expect(await screen.findAllByText("GHOST")).not.toHaveLength(0);
     expect(screen.getByTestId("queue-status-bar")).toBeInTheDocument();
 
     act(() => {
@@ -184,7 +184,7 @@ describe("App queue integration", () => {
     });
     expect(await screen.findByText("Spin Eternally")).toBeInTheDocument();
 
-    const regenButtons = screen.getAllByRole("button", { name: /regenerate/i });
+    const regenButtons = screen.getAllByRole("button", { name: "Regenerate" });
     fireEvent.click(regenButtons[0], { shiftKey: true });
 
     await waitFor(() => expect(enqueueGeneration).toHaveBeenCalledTimes(1));
@@ -196,7 +196,7 @@ describe("App queue integration", () => {
         regenerateId: e1.id,
       }),
     );
-    expect(screen.getByText("GHOST")).toBeInTheDocument();
+    expect(screen.getAllByText("GHOST")).not.toHaveLength(0);
     expect(screen.getByText(EN.queue.addedNotice("GHOST"))).toBeInTheDocument();
 
     act(() => {

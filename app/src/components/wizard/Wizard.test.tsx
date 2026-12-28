@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { EN, ERRORS_EN } from "../../i18n/en";
+import { ERRORS_EN } from "../../i18n/en";
 import type { LibraryEntry, QueueItem } from "../../types";
 import { Wizard } from "./Wizard";
 
@@ -144,9 +144,6 @@ describe("Wizard", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /next/i })).toBeDisabled(),
     );
-    expect(screen.getByText(EN.queue.addedNotice("GHOST"))).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: EN.queue.viewQueue }));
     expect(onGoToQueue).toHaveBeenCalledTimes(1);
   });
 
@@ -170,8 +167,7 @@ describe("Wizard", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /from file/i }));
-    fireEvent.click(screen.getByRole("button", { name: /choose audio file/i }));
+    fireEvent.click(screen.getByRole("button", { name: /drop an audio file/i }));
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /next/i })).not.toBeDisabled(),
     );
