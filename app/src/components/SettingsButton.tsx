@@ -1,3 +1,4 @@
+import { Settings } from "lucide-react";
 import { EN } from "../i18n/en";
 import type { UpdateStatus } from "../types";
 
@@ -20,18 +21,19 @@ export function SettingsButton({
   return (
     <button
       type="button"
-      className="tab"
+      className="tab gear"
       aria-current={current ? "page" : undefined}
       aria-label={label}
       title={label}
       onClick={onClick}
     >
+      <Settings />
       {EN.nav.settings}
       {(busy || ready) && (
         <span
           data-testid="settings-update-dot"
           aria-hidden="true"
-          className={`absolute top-3 -right-2 h-1.5 w-1.5 rounded-full ${
+          className={`alert ${
             busy ? "bg-blue-500 animate-pulse motion-reduce:animate-none" : "bg-emerald-500"
           }`}
         />

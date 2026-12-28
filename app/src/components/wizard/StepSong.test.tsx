@@ -1,9 +1,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { StepSong } from "./StepSong";
+import { EMPTY_SONG, StepSong } from "./StepSong";
 
 describe("StepSong", () => {
-  it("searches YouTube, populates editable artist/title on pick, and enables Dalej", async () => {
+  it("searches YouTube, picks a song and lets go of it on a second click", async () => {
     const searchYouTube = vi.fn(async () => [
       {
         id: "1",
@@ -16,15 +16,10 @@ describe("StepSong", () => {
         thumbnail_url: null,
       },
     ]);
-    const pickCoverImage = vi.fn(async () => ({
-      path: "C:\\covers\\ghost.png",
-      dataUrl: "data:image/png;base64,abc",
-    }));
     (window as unknown as { bsm: unknown }).bsm = {
       searchYouTube,
       resolveYouTube: vi.fn(),
       pickAudioFile: vi.fn(),
-      pickCoverImage,
     };
     const onChange = vi.fn();
     const { rerender } = render(
@@ -38,10 +33,8 @@ describe("StepSong", () => {
           thumbnailUrl: null,
         }}
         onChange={onChange}
-        onNext={() => {}}
       />,
     );
-    expect(screen.getByRole("button", { name: /next/i })).toBeDisabled();
     fireEvent.change(screen.getByPlaceholderText(/search|link/i), { target: { value: "ghost" } });
     fireEvent.submit(screen.getByRole("search"));
     await waitFor(() => expect(searchYouTube).toHaveBeenCalledWith("ghost"));
@@ -66,18 +59,9 @@ describe("StepSong", () => {
           thumbnailUrl: null,
         }}
         onChange={onChange}
-        onNext={() => {}}
       />,
     );
-    expect(screen.getByRole("button", { name: /next/i })).not.toBeDisabled();
-
-    fireEvent.click(screen.getByRole("button", { name: /map cover/i }));
-    await waitFor(() => expect(pickCoverImage).toHaveBeenCalled());
-    expect(onChange).toHaveBeenCalledWith(
-      expect.objectContaining({
-        coverPath: "C:\\covers\\ghost.png",
-        thumbnailUrl: "data:image/png;base64,abc",
-      }),
-    );
+    fireEvent.click(screen.getByRole("button", { pressed: true }));
+    expect(onChange).toHaveBeenLastCalledWith(EMPTY_SONG);
   });
 });

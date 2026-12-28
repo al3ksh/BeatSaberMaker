@@ -1,11 +1,28 @@
-import { useEffect, useState } from "react";
-import { extractErrorCode, formatErrorEn } from "../../i18n/en";
+import { Activity, Mountain, Play } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import type React from "react";
+import {
+  EN,
+  ENVIRONMENT_LABELS_EN,
+  environmentLabel,
+  extractErrorCode,
+  formatErrorEn,
+} from "../../i18n/en";
+import { EXAMPLE_TRACK } from "../../lib/exampleTrack";
 import { PACK_DEFAULT_CONFIG, finalizeConfig } from "../../lib/mapConfig";
+import { CUT, calm } from "../../lib/motion";
+import { stageOf } from "../../scene/stages";
 import type { ColorPalette, LibraryEntry, MapGenerationConfig } from "../../types";
+import { type BackdropState, useBackdrop } from "../Backdrop";
+import { NoteIcon } from "../icons";
+import { Facts, Screen, mapColors, titleSize, useDensity } from "../layout";
 import { StepMap } from "./StepMap";
-import { EMPTY_SONG, SongDraft, StepSong } from "./StepSong";
+import { EMPTY_SONG, type SongDraft, StepSong, fromFile } from "./StepSong";
 
 const SEED_MAX = 2_000_000_000;
+const S = EN.wizard.song;
+/** The time the button and the cover need before the queue opens. */
+const LEAVE_MS = 430;
 
 export interface WizardProps {
   regenerateTarget: LibraryEntry | null;
@@ -15,10 +32,75 @@ export interface WizardProps {
   palettes?: ColorPalette[];
   /** Kept mounted while another tab is shown, so the search and the choices stay. */
   hidden?: boolean;
-  latest?: LibraryEntry | null;
-  onPreview?: (folder: string) => void;
+  /** The saved maps, newest first; undefined until they are read. */
+  library?: LibraryEntry[];
+  covers?: Record<string, string>;
+  /** Maps in the queue now. */
+  queued?: number;
+  onOpenMap?: (entry: LibraryEntry) => void;
   onClearRegenerate: () => void;
   onGoToQueue?: () => void;
+}
+
+/** The chosen song's cover flies from the list to the Queue tab. */
+function flyToQueue(root: HTMLElement | null) {
+  const from = root?.querySelector<HTMLImageElement>('.row[aria-pressed="true"] img');
+  const to = document.querySelector('[data-tab="queue"]')?.getBoundingClientRect();
+  if (!from || !to || calm()) return;
+  const r = from.getBoundingClientRect();
+  const cover = from.cloneNode() as HTMLElement;
+  cover.className = "fly";
+  Object.assign(cover.style, {
+    left: `${r.left}px`,
+    top: `${r.top}px`,
+    width: `${r.width}px`,
+    height: `${r.height}px`,
+  });
+  document.body.append(cover);
+  cover.animate(
+    [
+      { transform: "none" },
+      { transform: `translate(${to.left - r.left}px,${to.top - r.top + 14}px) scale(.25)`, opacity: 0.6 },
+    ],
+    { duration: LEAVE_MS, easing: CUT },
+  ).onfinish = () => cover.remove();
+}
+
+function LatestMap({ entry, onOpen }: { entry: LibraryEntry; onOpen?: (entry: LibraryEntry) => void }) {
+  const notes = entry.levels[entry.levels.length - 1]?.nNotes;
+  return (
+    <>
+      <p className="over">
+        <i className="dot" />
+        {S.latestMap}
+      </p>
+      <h2 style={{ fontSize: titleSize(entry.title) }}>{entry.title}</h2>
+      <Facts>
+        <span>
+          <Activity />
+          {Math.round(entry.bpm)} BPM
+        </span>
+        {notes !== undefined && (
+          <span>
+            <NoteIcon />
+            {notes} {EN.library.stats.notes}
+          </span>
+        )}
+        <span>
+          <Mountain />
+          {ENVIRONMENT_LABELS_EN[entry.environment] ?? environmentLabel(entry.environment)}
+        </span>
+      </Facts>
+      {onOpen && (
+        <div className="go">
+          <button type="button" className="btn" onClick={() => onOpen(entry)}>
+            <Play />
+            {EN.library.openMap}
+          </button>
+        </div>
+      )}
+    </>
+  );
 }
 
 export function Wizard({
@@ -27,21 +109,22 @@ export function Wizard({
   environments,
   palettes,
   hidden,
-  latest,
-  onPreview,
+  library,
+  covers,
+  queued,
+  onOpenMap,
   onClearRegenerate,
   onGoToQueue,
 }: WizardProps) {
-  const [step, setStep] = useState<1 | 2>(regenerateTarget ? 2 : 1);
   const [song, setSong] = useState<SongDraft>(EMPTY_SONG);
   const [config, setConfig] = useState<MapGenerationConfig>(PACK_DEFAULT_CONFIG);
   const [submitting, setSubmitting] = useState(false);
   const [enqueueError, setEnqueueError] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!regenerateTarget) {
-      return;
-    }
+    if (!regenerateTarget) return;
     setSong({
       sourceType: "cached",
       sourcePathOrUrl: regenerateTarget.audioCachePath,
@@ -52,8 +135,47 @@ export function Wizard({
     });
     setConfig({ ...regenerateTarget.config, styles: [] });
     setEnqueueError(null);
-    setStep(2);
   }, [regenerateTarget]);
+
+  const picked = Boolean(song.sourcePathOrUrl);
+  const latest = library?.[0];
+  const density = useDensity(picked ? null : latest?.folder);
+
+  let backdrop: BackdropState = {};
+  if (picked) {
+    backdrop = { cover: song.thumbnailUrl, colors: mapColors(null, config.colors, palettes) };
+  } else if (latest && density?.sample) {
+    backdrop = {
+      cover: covers?.[latest.id],
+      colors: mapColors(density, latest.colors, palettes),
+      track: { sample: density.sample, bpm: latest.bpm, stage: stageOf(latest.environment) },
+    };
+  } else if (library && !latest) {
+    // An example, until there is a map of one's own.
+    backdrop = { track: { sample: EXAMPLE_TRACK, bpm: 87, stage: "rings" } };
+  } else if (latest) {
+    backdrop = { cover: covers?.[latest.id], dark: 0.4 };
+  }
+  useBackdrop(!hidden && library !== undefined, backdrop);
+
+  /** Another song: what was set for the map being made again does not belong to it. */
+  function pickSong(next: SongDraft) {
+    if (regenerateTarget) {
+      onClearRegenerate();
+      setConfig(PACK_DEFAULT_CONFIG);
+    }
+    setEnqueueError(null);
+    setSong(next);
+  }
+
+  function handleDrop(e: React.DragEvent) {
+    e.preventDefault();
+    setDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    const path = file && window.bsm.getDroppedFilePath(file);
+    if (!path || !/\.(mp3|wav|ogg|flac|m4a|aac|opus|webm)$/i.test(path)) return;
+    pickSong(fromFile(path));
+  }
 
   async function handleEnqueue() {
     if (submitting) return;
@@ -62,6 +184,7 @@ export function Wizard({
 
     setSubmitting(true);
     setEnqueueError(null);
+    const left = new Promise((resolve) => setTimeout(resolve, calm() ? 0 : LEAVE_MS));
 
     try {
       await window.bsm.enqueueGeneration({
@@ -74,10 +197,11 @@ export function Wizard({
         config: sent,
         regenerateId: regenerateTarget?.id,
       });
+      flyToQueue(root.current);
+      await left;
       onClearRegenerate();
       setSong(EMPTY_SONG);
       setConfig(PACK_DEFAULT_CONFIG);
-      setStep(1);
       onGoToQueue?.();
     } catch (err) {
       setEnqueueError(formatErrorEn(extractErrorCode(err)));
@@ -86,45 +210,55 @@ export function Wizard({
     }
   }
 
-  if (step === 1) {
-    return (
-      <StepSong
-        latest={latest}
-        onPreview={onPreview}
-        song={song}
-        hidden={hidden}
-        onChange={setSong}
-        onNext={() => {
-          setEnqueueError(null);
-          setStep(2);
-        }}
-      />
-    );
-  }
-
   return (
-    <StepMap
-      config={config}
-      environments={environments}
-      palettes={palettes}
-      title={song.title}
-      artist={song.artist}
-      cover={song.thumbnailUrl}
-      error={enqueueError}
+    <div
+      ref={root}
       hidden={hidden}
-      isRegenerate={Boolean(regenerateTarget)}
-      isSubmitting={submitting}
-      onChange={setConfig}
-      onBack={() => {
-        if (regenerateTarget) {
-          onClearRegenerate();
+      className={dragging ? "dropping" : undefined}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+      }}
+      onDrop={handleDrop}
+    >
+      <Screen
+        panel={
+          <StepSong
+            song={song}
+            recent={latest && library?.slice(1)}
+            covers={covers}
+            onOpenMap={onOpenMap}
+            onChange={pickSong}
+          />
         }
-        setEnqueueError(null);
-        setStep(1);
-      }}
-      onGenerate={() => {
-        void handleEnqueue();
-      }}
-    />
+      >
+        {picked ? (
+          <StepMap
+            key={song.sourcePathOrUrl}
+            config={config}
+            environments={environments}
+            palettes={palettes}
+            song={song}
+            queued={queued}
+            error={enqueueError}
+            isRegenerate={Boolean(regenerateTarget)}
+            isSubmitting={submitting}
+            onChange={setConfig}
+            onSongChange={setSong}
+            onGenerate={() => void handleEnqueue()}
+          />
+        ) : latest ? (
+          <LatestMap key={latest.id} entry={latest} onOpen={onOpenMap} />
+        ) : (
+          library && <h2 style={{ fontSize: titleSize(S.first) }}>{S.first}</h2>
+        )}
+      </Screen>
+      <div className="dropover" aria-hidden="true">
+        <span>{S.dropHere}</span>
+      </div>
+    </div>
   );
 }

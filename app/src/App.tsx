@@ -1,23 +1,45 @@
+import { Cpu } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import type React from "react";
 import { EN, extractErrorCode, formatErrorEn } from "./i18n/en";
+import { Shell } from "./components/Backdrop";
 import { FirstRun } from "./components/FirstRun";
 import { LibraryView } from "./components/LibraryView";
+import { MapView } from "./components/MapView";
 import { QueuePanel } from "./components/QueuePanel";
 import { QueueStatusBar } from "./components/QueueStatusBar";
 import { SettingsButton } from "./components/SettingsButton";
 import { SettingsView } from "./components/SettingsView";
 import { Toast } from "./components/Toast";
+import { type Tab, TopBar } from "./components/TopBar";
+import { Thumb } from "./components/layout";
 import { Wizard } from "./components/wizard/Wizard";
 import { useQueue } from "./hooks/useQueue";
 import { MapViewer } from "./viewer/components/MapViewer";
 import { finalizeConfig } from "./lib/mapConfig";
+import { pauseFrames } from "./lib/motion";
 import { mergeUpdateStatus } from "./lib/updateStatus";
-import type { EngineInfo, LibraryEntry, Settings, StartupState, UpdateStatus } from "./types";
-
-type Tab = "create" | "queue" | "library" | "settings";
+import type {
+  EngineInfo,
+  LibraryEntry,
+  QueueItem,
+  Settings,
+  StartupState,
+  UpdateStatus,
+} from "./types";
 
 const GITHUB_REPO_URL = "https://github.com/al3ksh/BeatSaberMaker";
-const NOTICE_TIMEOUT_MS = 4000;
+const NOTICE_TIMEOUT_MS = 5000;
+
+interface Notice {
+  text: string;
+  detail?: string;
+  cover?: React.ReactNode;
+  action?: string;
+  onAction?: () => void;
+  /** An error: it stays until it is closed. */
+  alert?: boolean;
+}
 
 export function App() {
   const [startup, setStartup] = useState<StartupState | null>(null);
@@ -31,8 +53,10 @@ export function App() {
   const [libraryCovers, setLibraryCovers] = useState<Record<string, string>>({});
   const [libraryLoaded, setLibraryLoaded] = useState(false);
   const [previewFolder, setPreviewFolder] = useState<string | null>(null);
-  const [libraryNoticeTitle, setLibraryNoticeTitle] = useState<string | null>(null);
-  const [libraryNoticeError, setLibraryNoticeError] = useState<string | null>(null);
+  /** The map open in My Maps; without one it shows them all. */
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
+  const [notice, setNotice] = useState<Notice | null>(null);
 
   const loadedCoverPathsRef = useRef<Map<string, string>>(new Map());
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -54,52 +78,29 @@ export function App() {
     let receivedLibraryUpdate = false;
     let coverSyncSeq = 0;
 
-    async function syncMissingCovers(list: LibraryEntry[], replaceAll = false) {
+    // Covers come one by one, so the first ones do not wait for the last.
+    async function syncMissingCovers(list: LibraryEntry[]) {
       const seq = ++coverSyncSeq;
-      const validIds = new Set(list.map((e) => e.id));
-      const entryCoverById = new Map(list.map((e) => [e.id, e.coverCachePath]));
-      const nextLoadedPaths = new Map<string, string>();
-      if (!replaceAll) {
-        for (const [id, coverPath] of loadedCoverPathsRef.current.entries()) {
-          if (validIds.has(id)) {
-            nextLoadedPaths.set(id, coverPath);
-          }
-        }
+      const paths = new Map(list.map((e) => [e.id, e.coverCachePath]));
+      const loaded = loadedCoverPathsRef.current;
+      for (const id of [...loaded.keys()]) {
+        if (!paths.get(id)) loaded.delete(id);
       }
-
-      const updates: Record<string, string> = {};
-      for (const item of list) {
-        if (!active || seq !== coverSyncSeq) return;
-        if (!item.coverCachePath) {
-          nextLoadedPaths.delete(item.id);
-          continue;
-        }
-        if (!replaceAll && nextLoadedPaths.get(item.id) === item.coverCachePath) {
-          continue;
-        }
+      setLibraryCovers((prev) =>
+        Object.fromEntries(Object.entries(prev).filter(([id]) => paths.get(id))),
+      );
+      for (const { id, coverCachePath } of list) {
+        if (!coverCachePath || loaded.get(id) === coverCachePath) continue;
         try {
-          const url = await window.bsm?.readCoverDataUrl?.(item.coverCachePath);
+          const url = await window.bsm?.readCoverDataUrl?.(coverCachePath);
           if (!active || seq !== coverSyncSeq) return;
-          if (url) {
-            nextLoadedPaths.set(item.id, item.coverCachePath);
-            updates[item.id] = url;
-          }
+          if (!url) continue;
+          loaded.set(id, coverCachePath);
+          setLibraryCovers((prev) => ({ ...prev, [id]: url }));
         } catch {
           // Ignore unreadable cover files.
         }
       }
-
-      if (!active || seq !== coverSyncSeq) return;
-      loadedCoverPathsRef.current = nextLoadedPaths;
-      setLibraryCovers((prev) => {
-        const next: Record<string, string> = {};
-        for (const [id, url] of Object.entries(prev)) {
-          if (validIds.has(id) && entryCoverById.get(id)) {
-            next[id] = url;
-          }
-        }
-        return { ...next, ...updates };
-      });
     }
 
     window.bsm?.getStartupState().then((state) => {
@@ -112,15 +113,13 @@ export function App() {
 
     window.bsm
       ?.listLibrary?.()
-      .then(async (list) => {
+      .then((list) => {
         if (!active || receivedLibraryUpdate) return;
         setLibraryEntries(list);
-        await syncMissingCovers(list, true);
-        if (active && !receivedLibraryUpdate) {
-          setLibraryLoaded(true);
-        }
+        void syncMissingCovers(list);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => active && setLibraryLoaded(true));
 
     const unsubLibrary = window.bsm?.onLibraryChanged?.((list) => {
       if (!active) return;
@@ -141,28 +140,60 @@ export function App() {
     };
   }, []);
 
-  function dismissLibraryNotice() {
-    if (noticeTimerRef.current) {
-      clearTimeout(noticeTimerRef.current);
-      noticeTimerRef.current = null;
-    }
-    setLibraryNoticeTitle(null);
-    setLibraryNoticeError(null);
+  function dismissNotice() {
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = null;
+    setNotice(null);
   }
 
-  function showLibraryQueuedNotice(title: string) {
-    setLibraryNoticeError(null);
-    setLibraryNoticeTitle(title);
-    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
-    noticeTimerRef.current = setTimeout(() => {
-      if (!mountedRef.current) return;
-      setLibraryNoticeTitle(null);
-      noticeTimerRef.current = null;
-    }, NOTICE_TIMEOUT_MS);
+  function show(next: Notice) {
+    dismissNotice();
+    setNotice(next);
+    if (!next.alert) noticeTimerRef.current = setTimeout(() => setNotice(null), NOTICE_TIMEOUT_MS);
   }
+
+  function openMap(id: string) {
+    dismissNotice();
+    setFresh((prev) => new Set([...prev].filter((other) => other !== id)));
+    setOpenId(id);
+    setTab("library");
+  }
+
+  // A map that has just been finished is new in My Maps, and says so unless the queue is open.
+  const statuses = useRef(new Map<string, QueueItem["status"]>());
+  useEffect(() => {
+    for (const item of queue.items) {
+      const before = statuses.current.get(item.id);
+      const entry = item.entry;
+      if (!before || before === item.status || item.status !== "done" || !entry) continue;
+      setFresh((prev) => new Set(prev).add(entry.id));
+      if (tab === "queue" || previewFolder) continue;
+      show({
+        text: entry.title,
+        detail: EN.queue.readyNotice,
+        cover: <Thumb src={item.thumbnailUrl} />,
+        action: EN.queue.open,
+        onAction: () => openMap(entry.id),
+      });
+    }
+    statuses.current = new Map(queue.items.map((item) => [item.id, item.status]));
+  }, [queue.items]);
+
+  // The preview covers the window: nothing behind it has to be drawn.
+  useEffect(() => {
+    pauseFrames(Boolean(previewFolder));
+    return () => pauseFrames(false);
+  }, [previewFolder]);
+
+  const opened = tab === "library" ? libraryEntries.find((e) => e.id === openId) : undefined;
+  useEffect(() => {
+    if (!opened || previewFolder) return;
+    const back = (e: KeyboardEvent) => e.key === "Escape" && setOpenId(null);
+    window.addEventListener("keydown", back);
+    return () => window.removeEventListener("keydown", back);
+  }, [opened, previewFolder]);
 
   async function handleImmediateRegenerate(entry: LibraryEntry) {
-    setLibraryNoticeError(null);
     try {
       await queue.actions.enqueue({
         sourceType: "cached",
@@ -175,14 +206,28 @@ export function App() {
         regenerateId: entry.id,
       });
       if (mountedRef.current) {
-        showLibraryQueuedNotice(entry.title);
+        show({
+          text: EN.queue.addedNotice(entry.title),
+          action: EN.queue.viewQueue,
+          onAction: () => goTo("queue"),
+        });
       }
     } catch (err) {
       if (mountedRef.current) {
-        setLibraryNoticeTitle(null);
-        setLibraryNoticeError(formatErrorEn(extractErrorCode(err)));
+        show({ text: formatErrorEn(extractErrorCode(err)), alert: true });
       }
     }
+  }
+
+  function goTo(next: Tab) {
+    dismissNotice();
+    setOpenId(null);
+    setTab(next);
+  }
+
+  async function deleteMap(entry: LibraryEntry) {
+    setLibraryEntries(await window.bsm.deleteLibraryEntry(entry.id));
+    setOpenId(null);
   }
 
   function regenerate(entry: LibraryEntry, immediate?: boolean) {
@@ -196,102 +241,67 @@ export function App() {
 
   if (!startup || !settings) {
     return (
-      <div className="h-screen flex flex-col items-center justify-center gap-4">
-        <span className="logo" aria-hidden="true">
-          <i />
-          <i />
-        </span>
-        <p>{EN.appName}</p>
-        <p className="d">{EN.common.startingEngine}</p>
-      </div>
+      <Shell>
+        <div className="loading">
+          <span className="logo" aria-hidden="true">
+            <i />
+            <i />
+          </span>
+          {EN.common.startingEngine}
+        </div>
+      </Shell>
     );
   }
 
   if (needsFirstRun) {
     return (
-      <FirstRun
-        startup={startup}
-        onComplete={(nextSettings, nextInfo) => {
-          setSettings(nextSettings);
-          if (nextInfo) setInfo(nextInfo);
-          setNeedsFirstRun(false);
-        }}
-      />
+      <Shell>
+        <FirstRun
+          startup={startup}
+          onComplete={(nextSettings, nextInfo) => {
+            setSettings(nextSettings);
+            if (nextInfo) setInfo(nextInfo);
+            setNeedsFirstRun(false);
+          }}
+        />
+      </Shell>
     );
   }
 
-  const tabs: Array<[Tab, string]> = [
-    ["create", EN.nav.create],
-    ["queue", EN.nav.queue],
-    ["library", EN.nav.library],
-  ];
-
   return (
     <>
-      <div className="shell">
-        <header className="top">
-          <button
-            type="button"
-            className="logo cursor-pointer"
-            aria-label={EN.appName}
-            title={GITHUB_REPO_URL}
-            onClick={() => window.bsm?.openExternalUrl?.(GITHUB_REPO_URL)}
-          >
-            <i />
-            <i />
-          </button>
-          <nav aria-label={EN.nav.label}>
-            {tabs.map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                className="tab"
-                aria-current={tab === key ? "page" : undefined}
-                onClick={() => setTab(key)}
-              >
-                {label}
-                {key === "queue" && activeQueueCount > 0 && (
-                  <>
-                    {" "}
-                    <span data-testid="queue-tab-count">{activeQueueCount}</span>
-                  </>
-                )}
-                {key === "queue" && queue.failedCount > 0 && (
-                  <span
-                    data-testid="queue-tab-failed-dot"
-                    aria-hidden="true"
-                    className="absolute top-3 -right-2 h-1.5 w-1.5 rounded-full bg-[color:var(--red)]"
-                  />
-                )}
-              </button>
-            ))}
-          </nav>
-          <div className="ml-auto flex h-full min-w-0 items-center gap-7">
-            {tab !== "queue" && (
-              <QueueStatusBar items={queue.items} onOpenQueue={() => setTab("queue")} />
-            )}
-            {info && !info.cuda_available && (
-              <span className="d shrink-0" title={EN.settings.cpuBanner}>
-                {EN.settings.cpuBadge}
-              </span>
-            )}
-            {updateStatus.state === "downloaded" && (
-              <button
-                type="button"
-                className="link shrink-0 text-sm"
-                title={EN.updateBanner.ready}
-                onClick={() => window.bsm.installUpdate()}
-              >
-                {EN.updateBanner.action}
-              </button>
-            )}
-            <SettingsButton
-              updateState={updateStatus.state}
-              current={tab === "settings"}
-              onClick={() => setTab("settings")}
-            />
-          </div>
-        </header>
+      <Shell>
+        <TopBar
+          tab={tab}
+          bpm={(opened ?? libraryEntries[0])?.bpm}
+          queued={activeQueueCount}
+          failed={queue.failedCount > 0}
+          onTab={goTo}
+          logoTitle={GITHUB_REPO_URL}
+          onLogo={() => window.bsm?.openExternalUrl?.(GITHUB_REPO_URL)}
+        >
+          {info && !info.cuda_available && (
+            <span className="cpu" title={EN.settings.cpuBanner}>
+              <Cpu />
+              {EN.settings.cpuBadge}
+            </span>
+          )}
+          {updateStatus.state === "downloaded" && (
+            <button
+              type="button"
+              className="btn small"
+              title={EN.updateBanner.ready}
+              onClick={() => window.bsm.installUpdate()}
+            >
+              {EN.updateBanner.action}
+            </button>
+          )}
+          <SettingsButton
+            updateState={updateStatus.state}
+            current={tab === "settings"}
+            onClick={() => goTo("settings")}
+          />
+        </TopBar>
 
         <Wizard
           hidden={tab !== "create"}
@@ -299,10 +309,12 @@ export function App() {
           regenerateCover={regenerateTarget ? libraryCovers[regenerateTarget.id] : null}
           environments={info?.environments}
           palettes={info?.palettes}
-          latest={previewFolder ? undefined : libraryEntries[0] ?? (libraryLoaded ? null : undefined)}
-          onPreview={(folder) => setPreviewFolder(folder)}
+          library={libraryLoaded ? libraryEntries : undefined}
+          covers={libraryCovers}
+          queued={activeQueueCount}
+          onOpenMap={(entry) => openMap(entry.id)}
           onClearRegenerate={() => setRegenerateTarget(null)}
-          onGoToQueue={() => setTab("queue")}
+          onGoToQueue={() => goTo("queue")}
         />
 
         {tab === "queue" && (
@@ -310,42 +322,40 @@ export function App() {
             items={queue.items}
             entries={libraryEntries}
             palettes={info?.palettes}
-            onCancel={(id) => {
-              void queue.actions.cancel(id);
-            }}
-            onRetry={(id) => {
-              void queue.actions.retry(id);
-            }}
-            onMove={(id, dir) => {
-              void queue.actions.move(id, dir);
-            }}
-            onClearFinished={() => {
-              void queue.actions.clearFinished();
-            }}
-            onPreview={(folder) => setPreviewFolder(folder)}
+            onCancel={(id) => void queue.actions.cancel(id)}
+            onRetry={(id) => void queue.actions.retry(id)}
+            onMove={(id, dir) => void queue.actions.move(id, dir)}
+            onClearFinished={() => void queue.actions.clearFinished()}
+            onPreview={setPreviewFolder}
             onRegenerate={regenerate}
-            onGoToCreate={() => setTab("create")}
+            onGoToCreate={() => goTo("create")}
           />
         )}
 
-        {tab === "library" && (
-          <LibraryView
-            palettes={info?.palettes}
-            initialEntries={libraryEntries}
-            initialCovers={libraryCovers}
-            initialLoaded={libraryLoaded}
-            onEntriesChanged={(next) => {
-              setLibraryEntries(next);
-              setLibraryLoaded(true);
-            }}
-            onCoversChanged={(next) => {
-              setLibraryCovers(next);
-            }}
-            onPreview={(folder) => setPreviewFolder(folder)}
-            onRegenerate={regenerate}
-            onGoToCreate={() => setTab("create")}
-          />
-        )}
+        {tab === "library" &&
+          (opened ? (
+            <MapView
+              key={opened.id}
+              entry={opened}
+              cover={libraryCovers[opened.id]}
+              palettes={info?.palettes}
+              onBack={() => setOpenId(null)}
+              onPreview={setPreviewFolder}
+              onRegenerate={regenerate}
+              onDelete={(entry) => void deleteMap(entry)}
+            />
+          ) : (
+            <LibraryView
+              entries={libraryEntries}
+              covers={libraryCovers}
+              loaded={libraryLoaded}
+              fresh={fresh}
+              palettes={info?.palettes}
+              onOpen={(entry) => openMap(entry.id)}
+              onPreview={setPreviewFolder}
+              onGoToCreate={() => goTo("create")}
+            />
+          ))}
 
         {tab === "settings" && (
           <SettingsView
@@ -357,20 +367,12 @@ export function App() {
           />
         )}
 
-        {libraryNoticeTitle && (
-          <Toast
-            text={EN.queue.addedNotice(libraryNoticeTitle)}
-            onViewQueue={() => {
-              dismissLibraryNotice();
-              setTab("queue");
-            }}
-            onDismiss={dismissLibraryNotice}
-          />
+        {/* An open map needs the whole panel for itself. */}
+        {tab !== "queue" && !opened && (
+          <QueueStatusBar items={queue.items} onOpenQueue={() => goTo("queue")} />
         )}
-        {libraryNoticeError && (
-          <Toast alert text={libraryNoticeError} onDismiss={dismissLibraryNotice} />
-        )}
-      </div>
+        {notice && <Toast key={notice.text} {...notice} onDismiss={dismissNotice} />}
+      </Shell>
 
       {previewFolder && (
         <div className="text-base">

@@ -96,7 +96,7 @@ describe("QueuePanel", () => {
   it("shows the colors label in done details, and nothing for older results", () => {
     const palettes = [{ id: "mono", label: "White and black", left: "#ffffff", right: "#101010" }];
     const renderDone = (colors?: string) => {
-      const view = render(
+      render(
         <QueuePanel
           items={[makeItem({ id: "d", status: "done", result: makeResult({ colors }) })]}
           palettes={palettes}
@@ -106,16 +106,13 @@ describe("QueuePanel", () => {
           onClearFinished={vi.fn()}
         />,
       );
-      fireEvent.click(screen.getByRole("button", { name: "Details" }));
-      return view;
     };
 
     renderDone("mono");
-    expect(screen.getByText("Colors")).toBeInTheDocument();
     expect(screen.getByText("White and black")).toBeInTheDocument();
     cleanup();
     renderDone();
-    expect(screen.queryByText("Colors")).not.toBeInTheDocument();
+    expect(screen.queryByText("White and black")).not.toBeInTheDocument();
   });
 
   it("renders empty state and triggers onGoToCreate", () => {
@@ -230,19 +227,22 @@ describe("QueuePanel", () => {
 
     // Active YouTube item shows download stage, stage label, percentage, and progress bar
     expect(within(nowSection).getByText("GHOST")).toBeInTheDocument();
-    expect(within(nowSection).getByText(EN.queue.stages.downloading)).toBeInTheDocument();
-    expect(screen.getByText("42%")).toBeInTheDocument();
-    expect(within(nowSection).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "42");
+    expect(screen.getByText(EN.queue.stages.downloading)).toBeInTheDocument();
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "42");
     expect(screen.getByTestId("stage-step-downloading")).toBeInTheDocument();
 
     // A chosen waiting item shows its source and bounded move buttons on the right
     const move = (name: RegExp) => screen.getByRole("button", { name });
-    fireEvent.click(within(nextSection).getByRole("button", { name: /spin eternally/i }));
-    expect(screen.getByText(/^File:/)).toBeInTheDocument();
+    const row = (name: RegExp) =>
+      within(nextSection)
+        .getAllByRole("button", { name })
+        .find((b) => b.classList.contains("row"))!;
+    fireEvent.click(row(/spin eternally/i));
+    expect(screen.getByText("File")).toBeInTheDocument();
     expect(move(/move up/i)).toBeDisabled();
     expect(move(/move down/i)).not.toBeDisabled();
-    fireEvent.click(within(nextSection).getByRole("button", { name: /reality check/i }));
-    expect(screen.getByText(/^Regenerate:/)).toBeInTheDocument();
+    fireEvent.click(row(/reality check/i));
+    expect(screen.getByText("Regenerate")).toBeInTheDocument();
     expect(move(/move up/i)).not.toBeDisabled();
     expect(move(/move down/i)).toBeDisabled();
 
@@ -326,9 +326,9 @@ describe("QueuePanel", () => {
     expect(onCancel).toHaveBeenCalledWith("active-1");
 
     const nextSection = screen.getByTestId("queue-section-next");
-    const [first, second] = within(nextSection).getAllByRole("button");
+    const [first, second] = nextSection.querySelectorAll(".row");
     fireEvent.click(first);
-    fireEvent.click(screen.getByRole("button", { name: /remove/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove Song wait-1" }));
     expect(onCancel).toHaveBeenCalledWith("wait-1");
     fireEvent.click(screen.getByRole("button", { name: /move down/i }));
     expect(onMove).toHaveBeenCalledWith("wait-1", "down");
@@ -349,7 +349,7 @@ describe("QueuePanel", () => {
     expect(onClearFinished).toHaveBeenCalled();
   });
 
-  it("expands done item details with per-level walls/bombs table, warnings, preview, and masks internal errors with Open Logs", async () => {
+  it("shows a finished map with a per-level walls/bombs table, warnings, preview, and masks internal errors with Open Logs", async () => {
     const openPath = vi.fn();
     const exportMapZip = vi.fn().mockResolvedValue("C:\\CL\\Song.zip");
     const openLogs = vi.fn();
@@ -428,16 +428,13 @@ describe("QueuePanel", () => {
       expect(screen.getByText(/zip archive saved/i)).toBeInTheDocument();
     });
 
-    // Expand details
-    fireEvent.click(screen.getByRole("button", { name: /details/i }));
-
     const rows = screen.getByTestId("done-levels-table").querySelectorAll("tbody tr");
     expect(rows).toHaveLength(3);
     expect(rows[0].textContent).toContain("58");
     expect(rows[0].textContent).toContain("52");
     expect(rows[1].textContent).toContain("67");
     expect(rows[1].textContent).toContain("17");
-    expect(screen.getAllByText("Walls")).toHaveLength(1);
+    expect(screen.getAllByRole("columnheader", { name: "Walls" })).toHaveLength(1);
 
     expect(screen.getByText(/layer models/i)).toBeInTheDocument();
     expect(screen.getByText(/rule-based lights were used/i)).toBeInTheDocument();
@@ -632,10 +629,11 @@ describe("QueuePanel", () => {
     );
 
     const nextSection = screen.getByTestId("queue-section-next");
-    fireEvent.click(within(nextSection).getByRole("button", { name: /pack default levels/i }));
-    expect(screen.getByText("File: Hard, Expert, Expert+")).toBeInTheDocument();
-    fireEvent.click(within(nextSection).getByRole("button", { name: /custom nps priority/i }));
-    expect(screen.getByText("File: 4.5 notes/s")).toBeInTheDocument();
+    const [first, second] = nextSection.querySelectorAll(".row");
+    fireEvent.click(first);
+    expect(screen.getByText("Hard, Expert, Expert+")).toBeInTheDocument();
+    fireEvent.click(second);
+    expect(screen.getByText("4.5 notes/s")).toBeInTheDocument();
 
     const finishedSection = screen.getByTestId("queue-section-finished");
     expect(within(finishedSection).getByText("Request Title")).toBeInTheDocument();

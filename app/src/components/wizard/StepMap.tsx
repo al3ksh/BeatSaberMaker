@@ -1,16 +1,32 @@
-import { useState } from "react";
-import { ENVIRONMENT_LABELS_EN, EN, RANK_LABELS_EN, environmentLabel } from "../../i18n/en";
-import { EXAMPLE_NOTES } from "../../lib/exampleNotes";
+import {
+  Clock,
+  Dices,
+  ImagePlus,
+  Lightbulb,
+  Mountain,
+  Palette,
+  RefreshCw,
+  SlidersHorizontal,
+  UserRound,
+  X,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import type React from "react";
+import { ENVIRONMENT_LABELS_EN, EN, environmentLabel } from "../../i18n/en";
 import { colorOptions } from "../../lib/mapColors";
 import { DEFAULT_LEVELS, PACK_DEFAULT_CONFIG } from "../../lib/mapConfig";
+import { POP, calm, move } from "../../lib/motion";
 import type { ColorPalette, MapGenerationConfig } from "../../types";
-import { Cover, Screen, useCanvas } from "../layout";
+import { NoteIcon, WallIcon } from "../icons";
+import { formatDuration, mapColors, titleSize } from "../layout";
 import { Select } from "../ui/primitives";
+import { ALL_RANKS, LevelTiles } from "./LevelTiles";
+import type { SongDraft } from "./StepSong";
 
 export { PACK_DEFAULT_CONFIG };
 
-const ALL_RANKS = ["Easy", "Normal", "Hard", "Expert", "ExpertPlus"] as const;
 const M = EN.wizard.map;
+const S = EN.wizard.song;
 
 export interface StepMapProps {
   config: MapGenerationConfig;
@@ -19,255 +35,340 @@ export interface StepMapProps {
   /** The environments the engine offers. */
   environments?: string[];
   palettes?: ColorPalette[];
-  title?: string;
-  artist?: string;
-  cover?: string | null;
+  song: SongDraft;
+  /** Maps in the queue before this one. */
+  queued?: number;
   error?: string | null;
-  hidden?: boolean;
   onChange: (next: MapGenerationConfig) => void;
-  onBack: () => void;
+  onSongChange: (next: SongDraft) => void;
   onGenerate: () => void;
 }
 
-/** Eight seconds of a real map: what this level feels like. */
-function ExampleNotes({ rank }: { rank: string }) {
-  const ref = useCanvas((g, w, h) => {
-    for (const [time, hand, lane] of EXAMPLE_NOTES[rank].notes) {
-      g.fillStyle = hand ? "#3f9ce2" : "#e2454c";
-      g.beginPath();
-      g.roundRect((time / 8) * (w - 9), (lane * (h - 7)) / 3, 7, 7, 1.5);
-      g.fill();
-    }
-  });
-  return <canvas ref={ref} className="strip" style={{ height: 30 }} aria-hidden="true" />;
-}
-
-function Options({
+/** A value from 0 to 3 as three lamps; each click turns it up, after 3 it starts over. */
+function Dial({
+  icon,
   label,
   value,
-  options,
+  auto,
   onChange,
 }: {
+  icon: React.ReactNode;
   label: string;
-  value: string;
-  options: Array<[value: string, label: string]>;
-  onChange: (next: string) => void;
+  value: number | null;
+  /** Null is a value too: the engine chooses. */
+  auto?: boolean;
+  onChange: (next: number | null) => void;
 }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const next = value === null ? 0 : value < 3 ? value + 1 : auto ? null : 0;
   return (
-    <div className="opt" role="group" aria-label={label}>
-      {options.map(([v, text]) => (
-        <button key={v} type="button" aria-pressed={v === value} onClick={() => onChange(v)}>
-          {text}
-        </button>
-      ))}
-    </div>
+    <button
+      ref={ref}
+      type="button"
+      className="opt"
+      title={M.dialHint}
+      aria-label={`${label}: ${value ?? M.ornamentsAuto}`}
+      onClick={() => {
+        onChange(next);
+        requestAnimationFrame(() =>
+          ref.current?.querySelectorAll(".pips .on, .auto").forEach((lamp, i) =>
+            move(lamp, [{ transform: "scale(.2)" }, { transform: "none" }], 280, {
+              delay: i * 45,
+              easing: POP,
+            }),
+          ),
+        );
+      }}
+    >
+      {icon}
+      <span>
+        <small>{label}</small>
+        {value === null ? (
+          <b className="auto">{M.ornamentsAuto}</b>
+        ) : (
+          <i className="pips">
+            {[1, 2, 3].map((n) => (
+              <i key={n} className={n <= value ? "on" : undefined} />
+            ))}
+          </i>
+        )}
+      </span>
+    </button>
   );
 }
 
+/** Two halves of the button fly apart, as if a saber went through it. */
+function cutButton(button: HTMLElement) {
+  if (calm()) return;
+  const r = button.getBoundingClientRect();
+  for (const side of [-1, 1]) {
+    const half = button.cloneNode(true) as HTMLElement;
+    Object.assign(half.style, {
+      position: "fixed",
+      left: `${r.left}px`,
+      top: `${r.top}px`,
+      width: `${r.width}px`,
+      height: `${r.height}px`,
+      margin: "0",
+      zIndex: "30",
+      pointerEvents: "none",
+      clipPath:
+        side < 0 ? "polygon(0 0,56% 0,44% 100%,0 100%)" : "polygon(56% 0,100% 0,100% 100%,44% 100%)",
+    });
+    half.setAttribute("aria-hidden", "true");
+    button.closest(".shell")?.append(half);
+    half.animate(
+      [
+        { transform: "none", opacity: 1 },
+        { transform: `translate(${side * 46}px,${26 - side * 6}px) rotate(${side * 9}deg)`, opacity: 0 },
+      ],
+      { duration: 420, easing: "cubic-bezier(.2,.7,.4,1)" },
+    ).onfinish = () => half.remove();
+  }
+}
+
+/** Everything about the chosen song: its name, the levels and how the map should look. */
 export function StepMap({
   config,
   isRegenerate,
   isSubmitting = false,
   environments = [],
   palettes,
-  title = "",
-  artist = "",
-  cover,
+  song,
+  queued = 0,
   error,
-  hidden,
   onChange,
-  onBack,
+  onSongChange,
   onGenerate,
 }: StepMapProps) {
-  const [showAdvanced, setShowAdvanced] = useState(config.nps !== null);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [levelNotice, setLevelNotice] = useState(false);
+  const advanced = useRef<HTMLDivElement>(null);
   const single = config.nps !== null;
   const selected = single ? [] : (config.levels ?? DEFAULT_LEVELS);
+  const colors = mapColors(null, config.colors, palettes);
 
-  function toggleLevel(rank: string) {
+  useEffect(() => {
+    if (!showAdvanced) return;
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      const outside = e instanceof MouseEvent && !advanced.current?.contains(e.target as Node);
+      if (outside || (e instanceof KeyboardEvent && e.key === "Escape")) setShowAdvanced(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", close);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", close);
+    };
+  }, [showAdvanced]);
+
+  function toggleLevel(rank: string): boolean {
     const has = selected.includes(rank);
     if (has && selected.length <= 1) {
       setLevelNotice(true);
-      return;
+      return false;
     }
     setLevelNotice(false);
     const levels = has
       ? selected.filter((r) => r !== rank)
       : ALL_RANKS.filter((r) => r === rank || selected.includes(r));
     onChange({ ...config, levels, nps: null });
+    return true;
   }
 
-  const environmentKeys = Array.from(
+  async function pickCover() {
+    const picked = await window.bsm.pickCoverImage?.();
+    if (picked) onSongChange({ ...song, coverPath: picked.path, thumbnailUrl: picked.dataUrl });
+  }
+
+  const environmentOptions = Array.from(
     new Set(["auto", ...environments, config.environment]),
-  );
-  const environmentOptions = environmentKeys.map((key) => ({
+  ).map((key) => ({
     value: key,
     label: ENVIRONMENT_LABELS_EN[key] ?? environmentLabel(key),
+    ...(key === "auto" ? { short: M.ornamentsAuto } : {}),
   }));
 
-  return (
-    <Screen
-      hidden={hidden}
-      aside={
-        <>
-          <Cover src={cover} />
-          <span className="t title">{title}</span>
-          <span className="d">{artist}</span>
-          <div className="end stack">
-            {isRegenerate && <p className="d wrap">{M.regenerateNotice}</p>}
-            {error && <p className="error" role="alert">{error}</p>}
-            <div className="flex gap-2">
-              <button type="button" className="btn" onClick={onBack}>
-                {EN.common.back}
-              </button>
-              <button
-                type="button"
-                className="btn pri grow"
-                onClick={onGenerate}
-                disabled={isSubmitting}
-              >
-                {isRegenerate ? M.queueRegenerate : M.addToQueue}
-              </button>
-            </div>
-          </div>
-        </>
-      }
-    >
-      <h1>{M.title}</h1>
-      {ALL_RANKS.map((rank) => (
-        <button
-          key={rank}
-          type="button"
-          className="row lv"
-          aria-pressed={selected.includes(rank)}
-          onClick={() => toggleLevel(rank)}
-        >
-          <span className="box" aria-hidden="true" />
-          <span className="t">{RANK_LABELS_EN[rank]}</span>
-          <ExampleNotes rank={rank} />
-          <span className="d text-right">{M.notesPerSecond(EXAMPLE_NOTES[rank].nps)}</span>
-        </button>
-      ))}
-      {levelNotice && <p className="d" role="status">{M.keepOneLevel}</p>}
-      {single && <p className="d">{M.singleDensityOn(config.nps!)}</p>}
+  const count = single ? 1 : selected.length;
+  const summary = [M.levelCount(count), queued > 0 && M.startsAfter(queued)].filter(Boolean).join(", ");
 
-      <div className="mt-5">
-        <div className="set">
-          <span>{M.ornamentsLabel}</span>
-          <Options
-            label={M.ornamentsLabel}
-            value={config.ornaments === null ? "auto" : String(config.ornaments)}
-            options={[["auto", M.ornamentsAuto], ["0", "0"], ["1", "1"], ["2", "2"], ["3", "3"]]}
-            onChange={(v) => onChange({ ...config, ornaments: v === "auto" ? null : Number(v) })}
+  return (
+    <>
+      <textarea
+        className="name"
+        rows={1}
+        aria-label={S.titleLabel}
+        title={S.editHint}
+        spellCheck={false}
+        style={{ fontSize: titleSize(song.title) }}
+        value={song.title}
+        onChange={(e) => onSongChange({ ...song, title: e.target.value.replace(/\n/g, " ") })}
+        onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), e.currentTarget.blur())}
+      />
+      <div className="facts">
+        <label>
+          <UserRound />
+          <input
+            className="artist"
+            aria-label={S.artistLabel}
+            title={S.editHint}
+            spellCheck={false}
+            value={song.artist}
+            onChange={(e) => onSongChange({ ...song, artist: e.target.value })}
           />
-        </div>
-        <div className="set">
-          <span>{M.lightsLabel}</span>
-          <Options
-            label={M.lightsLabel}
-            value={String(config.lights)}
-            options={[["0", "0"], ["1", "1"], ["2", "2"], ["3", "3"]]}
-            onChange={(v) => onChange({ ...config, lights: Number(v) })}
-          />
-        </div>
-        <div className="set">
-          <span>{M.environmentLabel}</span>
-          <Select
-            ariaLabel={M.environmentLabel}
-            value={config.environment}
-            options={environmentOptions}
-            onChange={(environment) => onChange({ ...config, environment })}
-          />
-        </div>
-        <div className="set">
-          <span>{M.colorsLabel}</span>
-          <Select
-            ariaLabel={M.colorsLabel}
-            value={config.colors ?? "auto"}
-            options={colorOptions(palettes, config.colors)}
-            onChange={(colors) => onChange({ ...config, colors })}
-          />
-        </div>
-        <div className="set">
+        </label>
+        {formatDuration(song.durationS) && (
+          <span>
+            <Clock />
+            {formatDuration(song.durationS)}
+          </span>
+        )}
+        <button type="button" aria-label={S.coverLabel} title={S.pickCoverHint} onClick={pickCover}>
+          <ImagePlus />
+          {S.changeCover}
+        </button>
+        {song.coverPath && (
           <button
             type="button"
-            className="link col-span-2"
+            onClick={() => onSongChange({ ...song, coverPath: null, thumbnailUrl: null })}
+          >
+            <X />
+            {S.clearCoverLabel}
+          </button>
+        )}
+      </div>
+
+      <LevelTiles selected={selected} colors={colors} onToggle={toggleLevel} />
+      {levelNotice && <p className="hint" role="status">{M.keepOneLevel}</p>}
+      {single && <p className="hint">{M.singleDensityOn(config.nps!)}</p>}
+
+      <div className="opts">
+        <Select
+          icon={<Mountain />}
+          caption
+          ariaLabel={M.environmentLabel}
+          value={config.environment}
+          options={environmentOptions}
+          onChange={(environment) => onChange({ ...config, environment })}
+        />
+        <Select
+          icon={<Palette />}
+          caption
+          ariaLabel={M.colorsLabel}
+          value={config.colors ?? "auto"}
+          options={colorOptions(palettes, config.colors)}
+          onChange={(next) => onChange({ ...config, colors: next })}
+        />
+        <Dial
+          icon={<WallIcon />}
+          label={M.ornamentsLabel}
+          auto
+          value={config.ornaments}
+          onChange={(ornaments) => onChange({ ...config, ornaments })}
+        />
+        <Dial
+          icon={<Lightbulb />}
+          label={M.lightsLabel}
+          value={config.lights}
+          onChange={(lights) => onChange({ ...config, lights: lights ?? 0 })}
+        />
+      </div>
+
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="go">
+        <button
+          type="button"
+          className="btn pri big"
+          disabled={isSubmitting || !song.title.trim()}
+          onClick={(e) => {
+            cutButton(e.currentTarget);
+            onGenerate();
+          }}
+        >
+          {isRegenerate ? <RefreshCw /> : <NoteIcon />}
+          {isRegenerate ? M.queueRegenerate : M.generate}
+        </button>
+        <div className="more" ref={advanced}>
+          <button
+            type="button"
+            className="opt square"
+            aria-label={M.advanced}
+            title={M.advanced}
             aria-expanded={showAdvanced}
             onClick={() => setShowAdvanced((v) => !v)}
           >
-            {M.advanced}
+            <SlidersHorizontal />
           </button>
-        </div>
-        <div hidden={!showAdvanced}>
-          <div className="set">
-            <span>{M.densityLabel}</span>
-            <div className="flex flex-wrap items-center gap-x-4">
-              <Options
-                label={M.densityLabel}
-                value={single ? "single" : "levels"}
-                options={[["levels", M.densityByLevel], ["single", M.densitySingle]]}
-                onChange={(v) =>
-                  onChange(
-                    v === "single"
-                      ? { ...config, nps: config.nps ?? 4, levels: null }
-                      : { ...config, nps: null, levels: config.levels ?? DEFAULT_LEVELS },
-                  )
-                }
-              />
-              {single && (
-                <label className="flex items-center gap-3">
-                  <input
-                    type="range"
-                    className="accent-[#f3f1f7]"
-                    aria-label={M.npsLabel}
-                    min={0.5}
-                    max={12}
-                    step={0.5}
-                    value={config.nps!}
-                    onChange={(e) => onChange({ ...config, nps: Number(e.target.value) })}
-                  />
-                  <span>{M.notesPerSecond(config.nps!)}</span>
-                </label>
-              )}
+          <div className="pop" hidden={!showAdvanced}>
+            <div className="set">
+              <span>{M.densityLabel}</span>
+              <div className="pick" role="group" aria-label={M.densityLabel}>
+                <button
+                  type="button"
+                  aria-pressed={!single}
+                  onClick={() =>
+                    onChange({ ...config, nps: null, levels: config.levels ?? DEFAULT_LEVELS })
+                  }
+                >
+                  {M.densityByLevel}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={single}
+                  onClick={() => onChange({ ...config, nps: config.nps ?? 4, levels: null })}
+                >
+                  {M.densitySingle}
+                </button>
+              </div>
             </div>
-          </div>
-          <div className="set">
-            <label htmlFor="bsm-seed-input" className="text-[color:var(--dim)]">
-              {M.seedLabel}
-            </label>
-            <div className="flex items-center gap-4">
-              <input
-                id="bsm-seed-input"
-                type="number"
-                className="field !h-8 !w-40"
-                value={config.seed}
-                onChange={(e) => onChange({ ...config, seed: Number(e.target.value) || 0 })}
-              />
-              <button
-                type="button"
-                className="link"
-                onClick={() =>
-                  onChange({ ...config, seed: Math.floor(Math.random() * 2_000_000_000) + 1 })
-                }
-              >
-                {M.randomSeedButton}
-              </button>
+            {single && (
+              <label className="set">
+                <span>{M.notesPerSecond(config.nps!)}</span>
+                <input
+                  type="range"
+                  aria-label={M.npsLabel}
+                  min={0.5}
+                  max={12}
+                  step={0.5}
+                  value={config.nps!}
+                  onChange={(e) => onChange({ ...config, nps: Number(e.target.value) })}
+                />
+              </label>
+            )}
+            <div className="set">
+              <label htmlFor="bsm-seed-input">{M.seedLabel}</label>
+              <span className="seed">
+                <input
+                  id="bsm-seed-input"
+                  type="number"
+                  value={config.seed}
+                  onChange={(e) => onChange({ ...config, seed: Number(e.target.value) || 0 })}
+                />
+                <button
+                  type="button"
+                  className="mini"
+                  aria-label={M.randomSeedButton}
+                  title={M.randomSeedButton}
+                  onClick={() =>
+                    onChange({ ...config, seed: Math.floor(Math.random() * 2_000_000_000) + 1 })
+                  }
+                >
+                  <Dices />
+                </button>
+              </span>
             </div>
-          </div>
-          <div className="set">
-            <span>{M.lightsLabel}</span>
-            <label className="check" title={M.lightsRulesHint}>
+            <label className="set check" title={M.lightsRulesHint}>
+              <span>{M.lightsRules}</span>
               <input
                 type="checkbox"
                 checked={config.lightsRules}
                 onChange={(e) => onChange({ ...config, lightsRules: e.target.checked })}
               />
-              <span className="box" aria-hidden="true" />
-              {M.lightsRules}
             </label>
           </div>
         </div>
+        <small>{isRegenerate ? M.regenerateNotice : summary}</small>
       </div>
-    </Screen>
+    </>
   );
 }

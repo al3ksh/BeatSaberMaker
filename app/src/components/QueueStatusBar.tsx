@@ -1,7 +1,8 @@
 import { EN } from "../i18n/en";
 import type { QueueItem } from "../types";
+import { Thumb } from "./layout";
 
-/** The running map in the top bar, outside the Queue tab. */
+/** The running map, at the bottom of the panel outside the Queue tab. */
 export function QueueStatusBar({
   items,
   onOpenQueue,
@@ -17,16 +18,20 @@ export function QueueStatusBar({
   return (
     <button
       type="button"
-      className="run"
+      className="job"
       data-testid="queue-status-bar"
       aria-label={`${EN.queue.openQueue}: ${title}, ${pct}%`}
       title={EN.queue.openQueue}
       onClick={onOpenQueue}
     >
-      <span>{title}</span>
-      <b role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-        <i style={{ width: `${pct}%` }} />
-      </b>
+      <Thumb src={active.thumbnailUrl} />
+      <span>
+        <b>{title}</b>
+        <span className="bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+          <i style={{ transform: `scaleX(${pct / 100})` }} />
+        </span>
+      </span>
+      <small>{pct}%</small>
     </button>
   );
 }

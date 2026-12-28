@@ -1,9 +1,10 @@
+import { Download, RefreshCw } from "lucide-react";
 import { EN } from "../i18n/en";
 import type { UpdateStatus } from "../types";
 
 const U = EN.updateCard;
 
-/** The update state, at the bottom of the Settings panel. */
+/** The update state, under the version in Settings. */
 export function UpdateStatusCard({
   status,
   appVersion,
@@ -49,12 +50,13 @@ export function UpdateStatusCard({
 
   const unknownPct = status.pct === undefined;
   const pct = Math.max(0, Math.min(100, status.pct ?? 0));
+  const ready = status.state === "downloaded";
   return (
-    <div className="end stack" data-testid="update-card" data-state={status.state}>
+    <div className="update" data-testid="update-card" data-state={status.state}>
       {title && (
-        <div role="status">
-          <p>{title}</p>
-          {sub && <p className="d wrap">{sub}</p>}
+        <div role="status" className="hint">
+          <b>{title}</b>
+          {sub && <p>{sub}</p>}
           {progress && (
             <div className="bar">
               <i
@@ -67,14 +69,17 @@ export function UpdateStatusCard({
         </div>
       )}
       {label && (
-        <button
-          type="button"
-          className={status.state === "downloaded" ? "btn pri" : "btn grow"}
-          disabled={status.state === "checking"}
-          onClick={onClick}
-        >
-          {label}
-        </button>
+        <div className="go">
+          <button
+            type="button"
+            className={ready ? "btn pri" : "btn"}
+            disabled={status.state === "checking"}
+            onClick={onClick}
+          >
+            {ready ? <Download /> : <RefreshCw />}
+            {label}
+          </button>
+        </div>
       )}
     </div>
   );

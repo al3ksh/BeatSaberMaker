@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EN } from "./i18n/en";
 import type { LibraryEntry, QueueItem, QueueProgressEvent } from "./types";
@@ -75,6 +75,10 @@ function makeQueueItem(overrides: Partial<QueueItem> & { id: string }): QueueIte
     ...overrides,
   };
 }
+
+// New Map stays mounted and lists the newest maps too.
+const inWall = async (title: string) =>
+  within(await screen.findByTestId("library-list")).findByText(title);
 
 describe("App queue integration", () => {
   it("shows Queue tab badge, bottom QueueStatusBar, live library updates, and Shift+Click library regenerate", async () => {
@@ -182,10 +186,11 @@ describe("App queue integration", () => {
     act(() => {
       libraryChangedCb?.([e1, e2]);
     });
-    expect(await screen.findByText("Spin Eternally")).toBeInTheDocument();
+    expect(await inWall("Spin Eternally")).toBeInTheDocument();
 
-    const regenButtons = screen.getAllByRole("button", { name: "Regenerate" });
-    fireEvent.click(regenButtons[0], { shiftKey: true });
+    fireEvent.click(screen.getByRole("button", { name: /ghost/i }));
+    expect(screen.queryByTestId("queue-status-bar")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate" }), { shiftKey: true });
 
     await waitFor(() => expect(enqueueGeneration).toHaveBeenCalledTimes(1));
     expect(enqueueGeneration).toHaveBeenCalledWith(
@@ -199,9 +204,17 @@ describe("App queue integration", () => {
     expect(screen.getAllByText("GHOST")).not.toHaveLength(0);
     expect(screen.getByText(EN.queue.addedNotice("GHOST"))).toBeInTheDocument();
 
+    // Finished while another tab is open: says so, and the map is new in My Maps.
+    fireEvent.click(screen.getByRole("button", { name: "All maps" }));
     act(() => {
-      queueChangedCb?.([]);
+      queueChangedCb?.([{ ...initialQueue[0], status: "done", entry: e2 }]);
     });
+    expect(screen.getByText(EN.queue.readyNotice)).toBeInTheDocument();
+    expect(screen.getByText(EN.library.fresh)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: EN.queue.open }));
+    expect(screen.getByTestId("map-view")).toHaveTextContent("Spin Eternally");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByText(EN.library.fresh)).not.toBeInTheDocument();
     expect(screen.queryByTestId("queue-status-bar")).not.toBeInTheDocument();
   });
 
@@ -266,14 +279,14 @@ describe("App queue integration", () => {
     });
 
     fireEvent.click(libTabBtn);
-    expect(await screen.findByText("Spin Eternally")).toBeInTheDocument();
+    expect(await inWall("Spin Eternally")).toBeInTheDocument();
 
     await act(async () => {
       resolveList([e1]);
       await Promise.resolve();
     });
 
-    expect(screen.getByText("Spin Eternally")).toBeInTheDocument();
+    expect(await inWall("Spin Eternally")).toBeInTheDocument();
   });
 
   it("does not let stale initial cover sync overwrite covers from a newer onLibraryChanged update", async () => {
@@ -351,7 +364,9 @@ describe("App queue integration", () => {
     });
 
     fireEvent.click(libTabBtn);
-    expect(await screen.findByAltText("Spin Eternally")).toBeInTheDocument();
-    expect(screen.getByAltText("GHOST")).toBeInTheDocument();
+    const cover = (name: RegExp) =>
+      screen.getByRole("button", { name }).querySelector("img")?.getAttribute("src");
+    await waitFor(() => expect(cover(/spin eternally/i)).toContain("e2"));
+    expect(cover(/ghost/i)).toBe(`data:image/png;base64,${e1.coverCachePath}`);
   });
 });

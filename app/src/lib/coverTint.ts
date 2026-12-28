@@ -1,8 +1,11 @@
 import type { CSSProperties } from "react";
+import { blackBars } from "./picture";
 
 const SIZE = 32;
 const HUES = 18;
-const cache = new Map<string, Promise<[number, number] | null>>();
+type Look = { hue: [number, number] | null; bars: number };
+const PLAIN: Look = { hue: null, bars: 0 };
+const cache = new Map<string, Promise<Look>>();
 
 function toHsl(r: number, g: number, b: number): [number, number, number] {
   const max = Math.max(r, g, b) / 255;
@@ -48,33 +51,45 @@ export function mainHue(pixels: ArrayLike<number>): [number, number] | null {
   return [Math.round((hue + 360) % 360), Math.min(1, strength / 0.2)];
 }
 
-function readPicture(src: string): Promise<[number, number] | null> {
+function readPicture(src: string): Promise<Look> {
   return new Promise((resolve) => {
     const img = new Image();
     img.crossOrigin = "anonymous";
-    img.onerror = () => resolve(null);
+    img.onerror = () => resolve(PLAIN);
     img.onload = () => {
       try {
         const canvas = document.createElement("canvas");
-        canvas.width = canvas.height = SIZE;
+        canvas.width = SIZE;
+        canvas.height = SIZE * 2;
         const g = canvas.getContext("2d", { willReadFrequently: true });
-        g?.drawImage(img, 0, 0, SIZE, SIZE);
-        resolve(g ? mainHue(g.getImageData(0, 0, SIZE, SIZE).data) : null);
+        if (!g) return resolve(PLAIN);
+        g.drawImage(img, 0, 0, SIZE, SIZE * 2);
+        const { data } = g.getImageData(0, 0, SIZE, SIZE * 2);
+        resolve({ hue: mainHue(data), bars: blackBars(data, SIZE, SIZE * 2) });
       } catch {
-        resolve(null);
+        resolve(PLAIN);
       }
     };
     img.src = src;
   });
 }
 
+function look(src: string): Promise<Look> {
+  let known = cache.get(src);
+  if (!known) {
+    if (cache.size > 60) cache.clear();
+    known = readPicture(src);
+    cache.set(src, known);
+  }
+  return known;
+}
+
+/** The black bars of a picture, as a part of its height at the top and at the bottom. */
+export const coverBars = async (src: string) => (await look(src)).bars;
+
 /** Dark surface colours for the panel around a cover; empty keeps the usual ones. */
 export async function coverTint(src: string): Promise<CSSProperties> {
-  if (!cache.has(src)) {
-    if (cache.size > 60) cache.clear();
-    cache.set(src, readPicture(src));
-  }
-  return surfaces((await cache.get(src)) ?? null);
+  return surfaces((await look(src)).hue);
 }
 
 /** The same for a map without a cover, from its left saber colour, e.g. rgb(1,2,3). */

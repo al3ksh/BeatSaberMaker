@@ -1,33 +1,26 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type React from "react";
-import { coverTint, saberTint } from "../lib/coverTint";
-import type { ColorPalette, MapDensity } from "../types";
+import { blockCover } from "../lib/blockCover";
+import { calm, fitCanvas } from "../lib/motion";
+import type { ColorPalette, MapDensity, MapSample } from "../types";
 
-const NO_TINT: React.CSSProperties = {};
-
-/** Lets the cover in the right panel colour that panel. */
-const PanelTint = createContext<((tint: React.CSSProperties) => void) | null>(null);
-
-/** A list on the left and the panel about the chosen song on the right. */
+/** The panel with the leaning edge on the left, and what is about the song on the right. */
 export function Screen({
-  aside,
+  panel,
   children,
   ...rest
-}: React.HTMLAttributes<HTMLDivElement> & { aside?: React.ReactNode }) {
-  const [tint, setTint] = useState(NO_TINT);
+}: React.HTMLAttributes<HTMLDivElement> & { panel?: React.ReactNode }) {
   return (
     <div className="screen" {...rest}>
-      <main className="page">{children}</main>
-      <aside className="side" style={tint}>
-        <PanelTint.Provider value={setTint}>{aside}</PanelTint.Provider>
-      </aside>
+      <aside className="panel">{panel}</aside>
+      <main className="stage">{children}</main>
     </div>
   );
 }
 
 export type SaberColors = { left: string; right: string };
 
-const DEFAULT_COLORS: SaberColors = { left: "#e2454c", right: "#3f9ce2" };
+export const DEFAULT_COLORS: SaberColors = { left: "#e2454c", right: "#3f9ce2" };
 
 /** Dark map colours are lifted so they stay visible on the dark background. */
 export function lighten(hex: string): string {
@@ -47,43 +40,52 @@ export function mapColors(
   return { left: lighten(own.left), right: lighten(own.right) };
 }
 
-/** The song's picture, or the map's two saber colours when it has none. */
+/** The song's picture; a map without one gets a picture made of its own notes. */
 export function Cover({
   src,
   alt = "",
   colors = DEFAULT_COLORS,
-  fit,
-  style,
+  sample,
 }: {
   src: string | null | undefined;
   alt?: string;
   colors?: SaberColors;
-  /** Shrinks with the window height. */
-  fit?: boolean;
-  style?: React.CSSProperties;
+  sample?: MapSample | null;
 }) {
-  const setTint = useContext(PanelTint);
-  useEffect(() => {
-    if (!setTint) return;
-    if (!src) {
-      setTint(colors.left === DEFAULT_COLORS.left ? NO_TINT : saberTint(colors.left));
-      return;
-    }
-    let active = true;
-    void coverTint(src).then((tint) => active && setTint(tint));
-    return () => {
-      active = false;
-    };
-  }, [setTint, src, colors.left]);
-  useEffect(() => () => setTint?.(NO_TINT), [setTint]);
-  const className = fit ? "cov fit" : "cov";
-  if (src) return <img key={src} className={className} style={style} src={src} alt={alt} />;
+  const { left, right } = colors;
+  const own = useMemo(
+    () => (src || !sample ? null : blockCover(sample, { left, right })),
+    [src, sample, left, right],
+  );
+  if (src || own) return <img src={src || own!} alt={alt} draggable={false} />;
   return (
-    <svg className={className} style={style} viewBox="0 0 100 100" aria-hidden="true">
-      <rect width="100" height="100" fill={colors.left} />
-      <path d="M100 0V100H0Z" fill={colors.right} />
+    <svg viewBox="0 0 160 90" preserveAspectRatio="none" aria-hidden="true">
+      <rect width="160" height="90" fill={left} />
+      <path d="M111 0H160V90H64Z" fill={right} />
     </svg>
   );
+}
+
+/** A small cover in a list; `over` appears on it when the row is pointed at or chosen. */
+export function Thumb({ over, ...cover }: Parameters<typeof Cover>[0] & { over?: React.ReactNode }) {
+  return (
+    <span className="th">
+      <Cover {...cover} />
+      {over && <em>{over}</em>}
+    </span>
+  );
+}
+
+/** The song's name, as large as its length allows. */
+export function titleSize(title: string): string {
+  const n = title.length;
+  const [min, vw, max] =
+    n > 60 ? [20, 2.3, 32] : n > 36 ? [23, 2.9, 40] : n > 18 ? [30, 4.3, 58] : [34, 6, 84];
+  return `clamp(${min}px, min(${vw}vw, ${vw * 2}vh), ${max}px)`;
+}
+
+export function Facts({ children }: { children: React.ReactNode }) {
+  return <div className="facts">{children}</div>;
 }
 
 /** Loads the notes over time of a map folder; stays null until (and unless) it arrives. */
@@ -105,71 +107,73 @@ export function useDensity(folder: string | null | undefined): MapDensity | null
   return loaded && loaded.folder === folder ? loaded.density : null;
 }
 
-export function useCanvas(draw: (g: CanvasRenderingContext2D, w: number, h: number) => void) {
-  const ref = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const canvas = ref.current;
-    // jsdom has neither a 2d context nor ResizeObserver.
-    if (!canvas || typeof ResizeObserver === "undefined") return;
-    const paint = () => {
-      const ratio = window.devicePixelRatio || 1;
-      const w = canvas.clientWidth;
-      const h = canvas.clientHeight;
-      const g = canvas.getContext("2d");
-      if (!g || !w || !h) return;
-      canvas.width = w * ratio;
-      canvas.height = h * ratio;
-      g.scale(ratio, ratio);
-      draw(g, w, h);
-    };
-    const observer = new ResizeObserver(paint);
-    observer.observe(canvas);
-    return () => observer.disconnect();
-  });
-  return ref;
-}
-
 /** Notes per hand over the song: left hand above the middle line, right hand below. */
 export function Strip({
   density,
   rank,
-  height,
   colors,
   label,
+  className = "",
 }: {
   density: MapDensity | null;
   rank?: string;
-  height: number;
   colors: SaberColors;
   label?: string;
+  className?: string;
 }) {
-  const ref = useCanvas((g, w, h) => {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const { left, right } = colors;
+  useEffect(() => {
+    const canvas = ref.current;
     const densest = density?.levels[density.levels.length - 1];
     const level = density?.levels.find((l) => l.rank === rank) ?? densest;
-    if (!level || !densest) return;
+    if (!canvas || !level || !densest || typeof ResizeObserver === "undefined") return;
     const slices = level.left.length;
-    const group = w > 240 ? 1 : 2;
-    const bars = Math.floor(slices / group);
-    const max = Math.max(1, ...densest.left, ...densest.right) * group * 0.92;
-    const width = w / bars;
-    [level.left, level.right].forEach((hand, s) => {
-      g.fillStyle = s ? colors.right : colors.left;
-      for (let i = 0; i < bars; i++) {
-        let n = 0;
-        for (let j = 0; j < group; j++) n += hand[i * group + j] ?? 0;
-        if (!n) continue;
-        const y = Math.min(1, n / max) * (h / 2 - 1);
-        g.fillRect(i * width, s ? h / 2 + 0.5 : h / 2 - 0.5 - y, Math.max(1, width - 1), y);
-      }
+    const max = Math.max(1, ...densest.left, ...densest.right) * 2 * 0.92;
+
+    const paint = (grown: number) => {
+      const fitted = fitCanvas(canvas);
+      if (!fitted) return;
+      const [g, w, h] = fitted;
+      const bars = Math.floor(slices / 2);
+      const width = w / bars;
+      [level.left, level.right].forEach((hand, side) => {
+        g.fillStyle = side ? right : left;
+        for (let i = 0; i < bars; i++) {
+          const n = (hand[2 * i] ?? 0) + (hand[2 * i + 1] ?? 0);
+          const own = Math.max(0, Math.min(1, (grown * (bars + 8) - i) / 8));
+          const y = Math.max(0.75, Math.min(1, n / max) * (h / 2 - 1) * own);
+          g.globalAlpha = n ? 1 : 0.35;
+          g.fillRect(i * width, side ? h / 2 + 0.5 : h / 2 - 0.5 - y, Math.max(1, width - 1.5), y);
+        }
+      });
+    };
+
+    let frame = 0;
+    const start = performance.now();
+    const grow = (now: number) => {
+      const p = calm() ? 1 : Math.min(1, (now - start) / 560);
+      paint(1 - (1 - p) ** 3);
+      if (p < 1) frame = requestAnimationFrame(grow);
+    };
+    frame = requestAnimationFrame(grow);
+    // The first call comes at once and would skip the growing.
+    let first = true;
+    const resized = new ResizeObserver(() => {
+      if (first) first = false;
+      else paint(1);
     });
-  });
-  if (!density) return <span className="strip" style={{ height }} />;
+    resized.observe(canvas);
+    return () => {
+      cancelAnimationFrame(frame);
+      resized.disconnect();
+    };
+  }, [density, rank, left, right]);
   return (
     <canvas
       ref={ref}
-      className="strip"
-      style={{ height }}
-      {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })}
+      className={`strip ${className}`}
+      {...(label && density ? { role: "img", "aria-label": label } : { "aria-hidden": true })}
     />
   );
 }

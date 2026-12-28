@@ -86,12 +86,10 @@ test.describe("BeatSaberMaker Electron E2E", () => {
       await searchBox.fill("Ghost");
       await searchBox.press("Enter");
       await page.getByText("Camellia - GHOST").click();
-      await page.getByRole("button", { name: "Next" }).click();
 
-      // Adding a map opens the queue; the finished one is shown in the panel on the right
-      await page.getByRole("button", { name: "Add to Queue" }).click();
+      // Adding a map opens the queue; the finished one is shown beside the panel
+      await page.getByRole("button", { name: "Generate" }).click();
       const finishedSection = page.getByTestId("queue-section-finished");
-      await page.getByRole("button", { name: "Details" }).click();
       await expect(page.getByText(/layer models/i)).toBeVisible();
       // Default pack has three difficulties, each with its own walls/bombs
       const levelsTable = page.getByTestId("done-levels-table");
@@ -105,13 +103,15 @@ test.describe("BeatSaberMaker Electron E2E", () => {
       // Switch to Library
       await page.getByRole("navigation").getByRole("button", { name: "My Maps" }).click();
       await expect(page.getByTestId("library-list").getByText("GHOST")).toBeVisible();
+      await page.getByRole("button", { name: /ghost/i }).click();
+      await expect(page.getByRole("button", { name: "All maps" })).toBeVisible();
 
       // Export ZIP
       await page.getByRole("button", { name: "Export ZIP" }).click();
       await expect(page.getByText(/zip archive saved/i)).toBeVisible();
       expect(fs.existsSync(exportZip)).toBe(true);
 
-      // Regenerate -> opens Step 2 with saved non-zero seed
+      // Regenerate -> opens New Map with the saved non-zero seed
       await page.getByRole("button", { name: "Regenerate" }).click();
       await expect(page.getByText(/moved to the recycle bin/i)).toBeVisible();
       const seedInput = page.locator("#bsm-seed-input");
@@ -128,6 +128,7 @@ test.describe("BeatSaberMaker Electron E2E", () => {
 
       // Delete from Library
       await page.getByRole("navigation").getByRole("button", { name: "My Maps" }).click();
+      await page.getByRole("button", { name: /ghost/i }).click();
       await page.getByRole("button", { name: "Delete" }).click();
       await page.getByRole("button", { name: "Confirm" }).click();
       await expect(page.getByText(/haven't generated any maps yet/i)).toBeVisible();
@@ -153,9 +154,7 @@ test.describe("BeatSaberMaker Electron E2E", () => {
       await searchBox.fill("Ghost");
       await searchBox.press("Enter");
       await page.getByText("Camellia - GHOST").click();
-      await page.getByRole("button", { name: "Next" }).click();
-
-      await page.getByRole("button", { name: "Add to Queue" }).click();
+      await page.getByRole("button", { name: "Generate" }).click();
       await expect(page.getByTestId("queue-section-now")).toBeVisible();
       await page.getByRole("button", { name: "Cancel", exact: true }).click();
 
@@ -186,12 +185,10 @@ test.describe("BeatSaberMaker Electron E2E", () => {
       await searchBox.fill("Ghost");
       await searchBox.press("Enter");
       await page.getByText("Camellia - GHOST").click();
-      await page.getByRole("button", { name: "Next" }).click();
-
-      await page.getByRole("button", { name: "Add to Queue" }).click();
+      await page.getByRole("button", { name: "Generate" }).click();
 
       const finishedSection = page.getByTestId("queue-section-finished");
-      await expect(finishedSection.getByText("Failed")).toBeVisible();
+      await expect(finishedSection.getByText("Failed", { exact: true })).toBeVisible();
       await expect(page.getByText(/unexpected engine error/i)).toBeVisible();
       await expect(page.getByRole("button", { name: "Open Logs" })).toBeVisible();
       const bodyText = await page.locator("body").innerText();

@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { LibraryEntry } from "../types";
-import { LibraryView } from "./LibraryView";
+import { LibraryView, type LibraryViewProps } from "./LibraryView";
 
 function makeEntry(id: string, title: string, artist = "Camellia"): LibraryEntry {
   return {
@@ -32,167 +32,55 @@ function makeEntry(id: string, title: string, artist = "Camellia"): LibraryEntry
   };
 }
 
+function renderWall(entries: LibraryEntry[], props: Partial<LibraryViewProps> = {}) {
+  const onOpen = vi.fn();
+  render(<LibraryView entries={entries} covers={{}} loaded onOpen={onOpen} {...props} />);
+  return onOpen;
+}
+
+const titles = () =>
+  within(screen.getByTestId("library-list"))
+    .getAllByRole("button")
+    .map((card) => card.querySelector("b")?.textContent);
+
 describe("LibraryView", () => {
-  it("lists cards and confirms before deleting", async () => {
-    const entry = makeEntry("e1", "GHOST");
-    const deleteLibraryEntry = vi.fn(async () => []);
-    const exportMapZip = vi.fn(async () => "C:\\Exp\\GHOST.zip");
-    (window as unknown as { bsm: unknown }).bsm = {
-      listLibrary: vi.fn(async () => [entry]),
-      deleteLibraryEntry,
-      exportMapZip,
-      readCoverDataUrl: vi.fn(async () => null),
-    };
-    const onRegenerate = vi.fn();
-    const onPreview = vi.fn();
-    render(<LibraryView onRegenerate={onRegenerate} onPreview={onPreview} />);
-    expect(await screen.findAllByText("GHOST")).toHaveLength(2); // row and panel
-
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
-    expect(onPreview).toHaveBeenCalledWith(entry.folder);
-
-    fireEvent.click(screen.getByRole("button", { name: /regenerate/i }));
-    expect(onRegenerate).toHaveBeenCalledWith(entry);
-
-    fireEvent.click(screen.getByRole("button", { name: /export zip/i }));
-    await waitFor(() => expect(exportMapZip).toHaveBeenCalledWith(entry.folder, entry.title));
-
-    fireEvent.click(screen.getByRole("button", { name: /delete/i }));
-    expect(deleteLibraryEntry).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: /confirm/i }));
-    await waitFor(() => expect(deleteLibraryEntry).toHaveBeenCalledWith("e1"));
+  it("opens the clicked map and marks new ones", () => {
+    const [ghost, other] = [makeEntry("e1", "GHOST"), makeEntry("e2", "Other")];
+    const onOpen = renderWall([ghost, other], { fresh: new Set(["e2"]) });
+    expect(screen.getAllByText("New")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: /ghost/i }));
+    expect(onOpen).toHaveBeenCalledWith(ghost);
   });
 
-  it("bypasses confirmations on Shift+Click for Delete and Regenerate", async () => {
-    const entry = makeEntry("e1", "GHOST");
-    const deleteLibraryEntry = vi.fn(async () => []);
-    (window as unknown as { bsm: unknown }).bsm = {
-      listLibrary: vi.fn(async () => [entry]),
-      deleteLibraryEntry,
-      exportMapZip: vi.fn(),
-      readCoverDataUrl: vi.fn(async () => null),
-    };
-    const onRegenerate = vi.fn();
-    render(<LibraryView onRegenerate={onRegenerate} />);
-    expect(await screen.findAllByText("GHOST")).toHaveLength(2);
+  it("filters by title, artist and level, and sorts", () => {
+    renderWall([
+      { ...makeEntry("e1", "Beta"), bpm: 100 },
+      { ...makeEntry("e2", "Alpha", "SpecialArtist"), bpm: 90 },
+      { ...makeEntry("e3", "Gamma"), bpm: 200 },
+    ]);
+    expect(titles()).toEqual(["Beta", "Alpha", "Gamma"]);
+    fireEvent.click(screen.getByRole("button", { name: "Title" }));
+    expect(titles()).toEqual(["Alpha", "Beta", "Gamma"]);
+    fireEvent.click(screen.getByRole("button", { name: "Fastest" }));
+    expect(titles()).toEqual(["Gamma", "Beta", "Alpha"]);
 
-    fireEvent.click(screen.getByRole("button", { name: /regenerate/i }), { shiftKey: true });
-    expect(onRegenerate).toHaveBeenCalledWith(entry, true);
-
-    fireEvent.click(screen.getByRole("button", { name: /delete/i }), { shiftKey: true });
-    await waitFor(() => expect(deleteLibraryEntry).toHaveBeenCalledWith("e1"));
+    const filter = screen.getByPlaceholderText("Filter");
+    fireEvent.change(filter, { target: { value: "specialartist" } });
+    expect(titles()).toEqual(["Alpha"]);
+    fireEvent.change(filter, { target: { value: "nothing like it" } });
+    expect(screen.getByText(/no maps match/i)).toBeInTheDocument();
   });
 
-  it("filters by search query and paginates large libraries", async () => {
-    const entries = Array.from({ length: 8 }, (_, idx) =>
-      makeEntry(`e${idx + 1}`, `Track ${idx + 1}`, idx === 7 ? "SpecialArtist" : "Artist"),
-    );
-    (window as unknown as { bsm: unknown }).bsm = {
-      listLibrary: vi.fn(async () => entries),
-      deleteLibraryEntry: vi.fn(async () => entries),
-      exportMapZip: vi.fn(),
-      readCoverDataUrl: vi.fn(async () => null),
-    };
-    render(<LibraryView onRegenerate={vi.fn()} />);
-
-    const list = () => within(screen.getByTestId("library-list"));
-    await screen.findByTestId("library-list");
-    expect(list().getByText("Track 1")).toBeInTheDocument();
-    expect(screen.queryByText("Track 7")).not.toBeInTheDocument();
-    expect(screen.getByText(/Page 1 of 2/i)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /next/i }));
-    expect(list().getByText("Track 7")).toBeInTheDocument();
-    expect(screen.queryByText("Track 1")).not.toBeInTheDocument();
-
-    fireEvent.change(screen.getByPlaceholderText("Filter"), {
-      target: { value: "SpecialArtist" },
-    });
-    expect(list().getByText("Track 8")).toBeInTheDocument();
-    expect(screen.queryByText("Track 7")).not.toBeInTheDocument();
-  });
-
-  it("updates displayed entries when initialEntries prop updates from live library changes", async () => {
-    const e1 = makeEntry("e1", "First Map");
-    const e2 = makeEntry("e2", "Queued Map");
-    (window as unknown as { bsm: unknown }).bsm = {
-      listLibrary: vi.fn(async () => [e1]),
-      deleteLibraryEntry: vi.fn(async () => []),
-      exportMapZip: vi.fn(),
-      readCoverDataUrl: vi.fn(async () => null),
-    };
-
+  it("leads to New Map when there are no maps, but not while they are being read", () => {
+    const onGoToCreate = vi.fn();
     const { rerender } = render(
-      <LibraryView
-        initialEntries={[e1]}
-        initialLoaded
-        onRegenerate={vi.fn()}
-      />,
+      <LibraryView entries={[]} covers={{}} loaded={false} onOpen={vi.fn()} onGoToCreate={onGoToCreate} />,
     );
-
-    expect(screen.getAllByText("First Map")).toHaveLength(2);
-    expect(screen.queryByText("Queued Map")).not.toBeInTheDocument();
-
+    expect(screen.queryByText(/haven't generated any maps/i)).not.toBeInTheDocument();
     rerender(
-      <LibraryView
-        initialEntries={[e1, e2]}
-        initialLoaded
-        onRegenerate={vi.fn()}
-      />,
+      <LibraryView entries={[]} covers={{}} loaded onOpen={vi.fn()} onGoToCreate={onGoToCreate} />,
     );
-
-    expect(await screen.findByText("Queued Map")).toBeInTheDocument();
-  });
-
-  it("retains loaded covers when parent echoes back onEntriesChanged", async () => {
-    const e1: LibraryEntry = {
-      ...makeEntry("e1", "First Map"),
-      coverCachePath: "C:\\media\\e1\\cover.png",
-    };
-    let resolveCover!: (url: string | null) => void;
-    const coverPromise = new Promise<string | null>((resolve) => {
-      resolveCover = resolve;
-    });
-    const onCoversChanged = vi.fn();
-    const readCoverDataUrl = vi.fn(() => coverPromise);
-
-    (window as unknown as { bsm: unknown }).bsm = {
-      listLibrary: vi.fn(async () => [e1]),
-      deleteLibraryEntry: vi.fn(async () => []),
-      exportMapZip: vi.fn(),
-      readCoverDataUrl,
-    };
-
-    const { rerender } = render(
-      <LibraryView
-        initialEntries={[]}
-        initialCovers={{}}
-        initialLoaded={false}
-        onEntriesChanged={(next) => {
-          rerender(
-            <LibraryView
-              initialEntries={next}
-              initialCovers={{}}
-              initialLoaded={true}
-              onEntriesChanged={vi.fn()}
-              onCoversChanged={onCoversChanged}
-              onRegenerate={vi.fn()}
-            />,
-          );
-        }}
-        onCoversChanged={onCoversChanged}
-        onRegenerate={vi.fn()}
-      />,
-    );
-
-    await waitFor(() => expect(readCoverDataUrl).toHaveBeenCalledWith(e1.coverCachePath));
-
-    resolveCover("data:image/png;base64,cover1");
-
-    await waitFor(() =>
-      expect(onCoversChanged).toHaveBeenCalledWith({
-        e1: "data:image/png;base64,cover1",
-      }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: /create first map/i }));
+    expect(onGoToCreate).toHaveBeenCalled();
   });
 });

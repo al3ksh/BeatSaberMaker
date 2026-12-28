@@ -1,10 +1,9 @@
-import { useState } from "react";
+import { ArrowRight, Check, FileAudio, Play, Search } from "lucide-react";
+import { useRef, useState } from "react";
 import type React from "react";
 import { formatErrorEn, EN, extractErrorCode } from "../../i18n/en";
-import { EXAMPLE_TRACK } from "../../lib/exampleTrack";
 import type { LibraryEntry, YouTubeItem } from "../../types";
-import { Playfield } from "../Playfield";
-import { Cover, Screen, formatDuration, mapColors, useDensity } from "../layout";
+import { Cover, Thumb, formatDuration } from "../layout";
 
 export interface SongDraft {
   sourceType: "youtube" | "file" | "cached";
@@ -13,6 +12,7 @@ export interface SongDraft {
   artist: string;
   coverPath: string | null;
   thumbnailUrl: string | null;
+  durationS?: number | null;
 }
 
 export const EMPTY_SONG: SongDraft = {
@@ -26,40 +26,15 @@ export const EMPTY_SONG: SongDraft = {
 
 export interface StepSongProps {
   song: SongDraft;
-  hidden?: boolean;
-  /** The newest map: its notes run under the empty search. Null: there are none yet. */
-  latest?: LibraryEntry | null;
-  onPreview?: (folder: string) => void;
+  /** The newest maps, shown until there is something to show for a search. */
+  recent?: LibraryEntry[];
+  covers?: Record<string, string>;
+  onOpenMap?: (entry: LibraryEntry) => void;
   onChange: (next: SongDraft) => void;
-  onNext: () => void;
 }
 
 const S = EN.wizard.song;
-
-function LatestMap({ entry, onPreview }: { entry: LibraryEntry | null; onPreview?: (folder: string) => void }) {
-  const density = useDensity(entry?.folder);
-  const own = entry && density?.sample ? entry : null;
-  // Until the map is read there is nothing to show; an example is for a library without maps.
-  if (entry && !density) return null;
-  return (
-    <div className="stage">
-      <Playfield sample={(own && density?.sample) || EXAMPLE_TRACK} colors={mapColors(own ? density : null)} />
-      {own && (
-        <div className="now">
-          <span className="min-w-0">
-            <span className="d">{S.latestMap}</span>
-            <span className="t">{own.title}</span>
-          </span>
-          {onPreview && (
-            <button type="button" className="btn small" onClick={() => onPreview(own.folder)}>
-              {EN.library.preview}
-            </button>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
+const RECENT = 3;
 
 function isLikelyYouTubeUrl(text: string): boolean {
   return /^https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)\//i.test(text.trim());
@@ -78,10 +53,11 @@ function fromItem(item: YouTubeItem): SongDraft {
     artist: item.artist || "Unknown",
     coverPath: null,
     thumbnailUrl: item.thumbnail_url,
+    durationS: item.duration_s,
   };
 }
 
-function fromFile(path: string): SongDraft {
+export function fromFile(path: string): SongDraft {
   return {
     ...EMPTY_SONG,
     sourceType: "file",
@@ -91,13 +67,14 @@ function fromFile(path: string): SongDraft {
   };
 }
 
-export function StepSong({ song, hidden, latest, onPreview, onChange, onNext }: StepSongProps) {
+/** The left panel of New Map: find a song on YouTube or on this PC. */
+export function StepSong({ song, recent = [], covers, onOpenMap, onChange }: StepSongProps) {
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [results, setResults] = useState<YouTubeItem[]>([]);
   const [hasSearched, setHasSearched] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [dragging, setDragging] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
 
   async function runSearch(e: React.FormEvent) {
     e.preventDefault();
@@ -115,6 +92,7 @@ export function StepSong({ song, hidden, latest, onPreview, onChange, onNext }: 
         setResults(await window.bsm.searchYouTube(q));
       }
       setHasSearched(true);
+      field.current?.blur();
     } catch (err) {
       setErrorMsg(formatErrorEn(extractErrorCode(err)));
     } finally {
@@ -128,147 +106,114 @@ export function StepSong({ song, hidden, latest, onPreview, onChange, onNext }: 
     if (picked) onChange(fromFile(picked));
   }
 
-  async function pickCover() {
-    const picked = await window.bsm.pickCoverImage?.();
-    if (picked) onChange({ ...song, coverPath: picked.path, thumbnailUrl: picked.dataUrl });
-  }
-
-  function handleDrop(e: React.DragEvent) {
-    e.preventDefault();
-    setDragging(false);
-    const file = e.dataTransfer.files?.[0];
-    const path = file && window.bsm.getDroppedFilePath(file);
-    if (!path || !/\.(mp3|wav|ogg|flac|m4a|aac|opus|webm)$/i.test(path)) return;
-    setErrorMsg(null);
-    onChange(fromFile(path));
-  }
-
   const picked = Boolean(song.sourcePathOrUrl);
-  const idle = !picked && !busy && !errorMsg && !hasSearched;
-  const canProceed = picked && Boolean(song.title.trim());
+  const local = picked && song.sourceType !== "youtube";
+  const idle = !busy && !errorMsg && !hasSearched && !local;
 
   return (
-    <Screen
-      hidden={hidden}
-      onDragOver={(e) => {
-        e.preventDefault();
-        setDragging(true);
-      }}
-      onDragLeave={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
-      }}
-      onDrop={handleDrop}
-      aside={
-        <>
-          {picked ? (
-            <>
-              <button
-                type="button"
-                className="cover-pick"
-                onClick={pickCover}
-                aria-label={S.coverLabel}
-                title={S.pickCoverHint}
-              >
-                <Cover src={song.thumbnailUrl} alt={song.title} />
-                <span aria-hidden="true">{S.pickCoverHint}</span>
-              </button>
-              {song.coverPath && (
-                <button
-                  type="button"
-                  className="link"
-                  onClick={() => onChange({ ...song, coverPath: null, thumbnailUrl: null })}
-                >
-                  {S.clearCoverLabel}
-                </button>
-              )}
-              <label className="lab" htmlFor="bsm-title">
-                {S.titleLabel}
-              </label>
-              <input
-                id="bsm-title"
-                className="field"
-                value={song.title}
-                onChange={(e) => onChange({ ...song, title: e.target.value })}
-              />
-              <label className="lab" htmlFor="bsm-artist">
-                {S.artistLabel}
-              </label>
-              <input
-                id="bsm-artist"
-                className="field"
-                value={song.artist}
-                onChange={(e) => onChange({ ...song, artist: e.target.value })}
-              />
-            </>
-          ) : (
-            <button
-              type="button"
-              className={dragging ? "drop over" : "drop"}
-              onClick={pickAudioFile}
-              title={S.dropzoneHint}
-            >
-              <span className="text-[17px] text-[color:var(--fg)]">{S.dropzoneTitle}</span>
-              <span className="mt-1 text-sm">{S.dropzoneBrowse}</span>
-            </button>
-          )}
-          <div className="end">
-            <button type="button" className="btn pri" disabled={!canProceed} onClick={onNext}>
-              {EN.common.next}
-            </button>
-          </div>
-        </>
-      }
-    >
+    <>
       <h1>{S.heading}</h1>
-      <form role="search" onSubmit={runSearch}>
+      <form role="search" className="search" onSubmit={runSearch}>
+        <Search />
         <input
-          className="field big"
+          ref={field}
+          className="field"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={S.searchPlaceholder}
           aria-label={S.searchLabel}
         />
+        <button type="submit" className="send" aria-label={S.searchLabel} disabled={!query.trim() || Boolean(busy)}>
+          <ArrowRight />
+        </button>
       </form>
-      <div className="mt-4">
-        {busy && <p className="d" role="status">{busy}</p>}
-        {errorMsg && <p className="error" role="alert">{errorMsg}</p>}
-        {song.sourceType === "file" && picked && (
-          <button
-            type="button"
-            className="row grid-cols-[64px_minmax(0,1fr)]"
-            aria-pressed="true"
-            onClick={() => onChange(EMPTY_SONG)}
-          >
-            <Cover src={song.thumbnailUrl} />
-            <span>
-              <span className="t">{stemFromPath(song.sourcePathOrUrl)}</span>
-              <span className="d">{song.sourcePathOrUrl}</span>
+      <button
+        type="button"
+        className={idle ? "drop" : "drop slim"}
+        onClick={pickAudioFile}
+        title={S.dropzoneHint}
+      >
+        <FileAudio />
+        <span>
+          {S.dropzoneTitle} <small>{S.dropzoneBrowse}</small>
+        </span>
+      </button>
+
+      <div className="found">
+        {busy && (
+          <p className="busy" role="status">
+            <span className="eq" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+              <i />
             </span>
-          </button>
+            {busy}
+          </p>
         )}
-        {results.map((item) => {
-          const selected = song.sourcePathOrUrl === item.url;
-          return (
+        {errorMsg && <p className="error" role="alert">{errorMsg}</p>}
+        <div className="list">
+          {local && (
             <button
-              key={item.id || item.url}
               type="button"
-              className="row grid-cols-[64px_minmax(0,1fr)_auto]"
-              aria-pressed={selected}
-              // Picking the chosen song again lets go of it, which brings the file drop back.
-              onClick={() => onChange(selected ? EMPTY_SONG : fromItem(item))}
+              className="row"
+              aria-pressed="true"
+              title={S.letGo}
+              onClick={() => onChange(EMPTY_SONG)}
             >
-              <Cover src={item.thumbnail_url} />
+              <Thumb src={song.thumbnailUrl} over={<Check />} />
               <span>
-                <span className="t">{item.title}</span>
-                <span className="d">{item.artist || item.channel}</span>
+                <b>{song.sourceType === "file" ? stemFromPath(song.sourcePathOrUrl) : song.title}</b>
+                <small>{song.sourceType === "file" ? song.sourcePathOrUrl : S.regenerating}</small>
               </span>
-              <span className="d">{formatDuration(item.duration_s)}</span>
             </button>
-          );
-        })}
-        {!busy && hasSearched && results.length === 0 && <p className="d">{S.noResults}</p>}
+          )}
+          {results.map((item) => {
+            const selected = song.sourcePathOrUrl === item.url;
+            return (
+              <button
+                key={item.id || item.url}
+                type="button"
+                className="row"
+                aria-pressed={selected}
+                // Picking the chosen song again lets go of it.
+                onClick={() => onChange(selected ? EMPTY_SONG : fromItem(item))}
+              >
+                <Thumb src={item.thumbnail_url} over={<Check />} />
+                <span>
+                  <b title={item.title}>{item.title}</b>
+                  <small>{item.artist || item.channel}</small>
+                </span>
+                <small>{formatDuration(item.duration_s)}</small>
+              </button>
+            );
+          })}
+        </div>
+        {!busy && hasSearched && results.length === 0 && <p className="dim">{S.noResults}</p>}
       </div>
-      {idle && latest !== undefined && <LatestMap entry={latest} onPreview={onPreview} />}
-    </Screen>
+
+      {idle && recent.length > 0 && (
+        <div className="recent">
+          <h2>{S.recentMaps}</h2>
+          <div className="list">
+            {recent.slice(0, RECENT).map((entry) => (
+              <button key={entry.id} type="button" className="row" onClick={() => onOpenMap?.(entry)}>
+                <span className="th">
+                  <Cover src={covers?.[entry.id]} />
+                  <em>
+                    <Play />
+                  </em>
+                </span>
+                <span>
+                  <b>{entry.title}</b>
+                  <small>{entry.artist}</small>
+                </span>
+                <small>{Math.round(entry.bpm)} BPM</small>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </>
   );
 }

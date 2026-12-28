@@ -1,7 +1,9 @@
+import { Cpu, Download, FileText, FolderOpen } from "lucide-react";
 import { useState } from "react";
 import { EN } from "../i18n/en";
 import type { DevicePref, EngineInfo, Settings, UpdateStatus } from "../types";
-import { Screen } from "./layout";
+import { useBackdrop } from "./Backdrop";
+import { Facts, Screen } from "./layout";
 import { Select } from "./ui/primitives";
 import { UpdateStatusCard } from "./UpdateStatusCard";
 
@@ -23,6 +25,7 @@ export function SettingsView({
   onSettingsSaved,
 }: SettingsViewProps) {
   const [folderError, setFolderError] = useState<string | null>(null);
+  useBackdrop(true, "same");
 
   async function save(partial: Partial<Settings>) {
     onSettingsSaved(await window.bsm.saveSettings(partial));
@@ -57,76 +60,97 @@ export function SettingsView({
 
   return (
     <Screen
-      aside={
+      panel={
         <>
-          <span className="t title !mt-0">
-            {S.version} {appVersion}
-          </span>
-          <span className="d">
-            {S.engine} {info?.version ?? "-"}
-          </span>
-          <UpdateStatusCard status={updateStatus} appVersion={appVersion} />
+          <h1>{S.title}</h1>
+          <div className="sets">
+            <div>
+              <FolderOpen />
+              <span>
+                <b>{S.customLevelsLabel}</b>
+                <small className="path" title={settings.customLevels}>
+                  {settings.customLevels || "-"}
+                </small>
+              </span>
+              <button
+                type="button"
+                className="btn small"
+                aria-label={`${S.changeFolder} ${S.customLevelsLabel}`}
+                onClick={handlePickCustomLevels}
+              >
+                {S.changeFolder}
+              </button>
+              <button type="button" className="under" onClick={handleAutoDetect}>
+                {S.detectAuto}
+              </button>
+              {folderError && <span className="under error">{folderError}</span>}
+            </div>
+            <div>
+              <Download />
+              <span>
+                <b>{S.exportDirLabel}</b>
+                <small className="path" title={settings.exportDir}>
+                  {settings.exportDir}
+                </small>
+              </span>
+              <button
+                type="button"
+                className="btn small"
+                aria-label={`${S.changeFolder} ${S.exportDirLabel}`}
+                onClick={handlePickExportDir}
+              >
+                {S.changeFolder}
+              </button>
+            </div>
+            <div>
+              <Cpu />
+              <span>
+                <b>{S.deviceLabel}</b>
+                <small>
+                  {info?.cuda_available
+                    ? `${S.gpuDetectedPrefix} ${info.gpu_name ?? "NVIDIA CUDA"}`
+                    : S.cpuNotice}
+                </small>
+              </span>
+              <Select
+                className="down"
+                ariaLabel={S.deviceLabel}
+                value={settings.device}
+                options={(["auto", "cuda", "cpu"] as DevicePref[]).map((value) => ({
+                  value,
+                  label: S.devices[value],
+                }))}
+                onChange={(device) => void save({ device: device as DevicePref })}
+              />
+            </div>
+            <div>
+              <FileText />
+              <span>
+                <b>{S.logs}</b>
+                <small>{S.logsHint}</small>
+              </span>
+              <button
+                type="button"
+                className="btn small"
+                aria-label={S.openLogs}
+                onClick={() => window.bsm.openLogs()}
+              >
+                {S.open}
+              </button>
+            </div>
+          </div>
         </>
       }
     >
-      <h1>{S.title}</h1>
-      <div className="set wide">
-        <span>{S.customLevelsLabel}</span>
-        <span className="min-w-0">
-          <span className="block text-sm break-all">{settings.customLevels || "-"}</span>
-          <button type="button" className="link !py-0 text-sm" onClick={handleAutoDetect}>
-            {S.detectAuto}
-          </button>
-          {folderError && <span className="error block">{folderError}</span>}
+      <p className="over">{EN.appName}</p>
+      <h2 className="version">{appVersion}</h2>
+      <Facts>
+        <span>
+          <Cpu />
+          {S.engine} {info?.version ?? "-"}
         </span>
-        <button
-          type="button"
-          className="btn small"
-          aria-label={`${S.changeFolder} ${S.customLevelsLabel}`}
-          onClick={handlePickCustomLevels}
-        >
-          {S.changeFolder}
-        </button>
-      </div>
-      <div className="set wide">
-        <span>{S.exportDirLabel}</span>
-        <span className="min-w-0 text-sm break-all">{settings.exportDir}</span>
-        <button
-          type="button"
-          className="btn small"
-          aria-label={`${S.changeFolder} ${S.exportDirLabel}`}
-          onClick={handlePickExportDir}
-        >
-          {S.changeFolder}
-        </button>
-      </div>
-      <div className="set wide">
-        <span>{S.deviceLabel}</span>
-        <div className="min-w-0">
-          <Select
-            className="down -ml-2"
-            ariaLabel={S.deviceLabel}
-            value={settings.device}
-            options={(["auto", "cuda", "cpu"] as DevicePref[]).map((value) => ({
-              value,
-              label: S.devices[value],
-            }))}
-            onChange={(device) => void save({ device: device as DevicePref })}
-          />
-          <p className="d wrap">
-            {info?.cuda_available
-              ? `${S.gpuDetectedPrefix} ${info.gpu_name ?? "NVIDIA CUDA"}`
-              : S.cpuNotice}
-          </p>
-        </div>
-      </div>
-      <div className="set wide border-b border-[color:var(--line)]">
-        <span>{S.logs}</span>
-        <span className="text-sm">{S.logsHint}</span>
-        <button type="button" className="btn small" onClick={() => window.bsm.openLogs()}>
-          {S.openLogs}
-        </button>
-      </div>
+      </Facts>
+      <UpdateStatusCard status={updateStatus} appVersion={appVersion} />
     </Screen>
   );
 }

@@ -31,9 +31,8 @@ describe("English i18n dictionary", () => {
   it("includes labels for all supported environments, the wizard and the queue", () => {
     expect(Object.keys(ENVIRONMENT_LABELS_EN)).toHaveLength(39);
     expect(EN.wizard.song.heading).toBe("Pick a song");
-    expect(EN.wizard.map.title).toBe("Choose levels");
     expect(EN.nav.queue).toBe("Queue");
-    expect(EN.wizard.map.addToQueue).toMatch(/add to queue/i);
+    expect(EN.wizard.map.generate).toBe("Generate");
     expect(EN.wizard.map.queueRegenerate).toMatch(/queue regeneration/i);
     expect(EN.queue.sections.upNext).toBeTruthy();
     expect(EN.queue.sections.finished).toBeTruthy();
