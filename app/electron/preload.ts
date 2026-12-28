@@ -60,4 +60,6 @@ contextBridge.exposeInMainWorld("bsm", {
     subscribe<EnginePackProgress>("bsm:enginePackProgress", cb),
   onUpdateStatus: (cb: (ev: UpdateStatus) => void) =>
     subscribe<UpdateStatus>("bsm:updateStatus", cb),
+  onHidden: (cb: () => void) => subscribe<void>("bsm:hidden", cb),
+  onOpenMap: (cb: (id: string) => void) => subscribe<string>("bsm:openMap", cb),
 });

@@ -9,9 +9,12 @@ import { LibraryStore } from "./library";
 import { createLogger } from "./logger";
 import { QueueManager } from "./queue";
 import { SettingsStore } from "./store";
+import { type Background, setupBackground } from "./tray";
 import { setupUpdater } from "./updater";
 
 app.setName("BeatSaberMaker");
+// Windows shows notifications only for an app it can name.
+app.setAppUserModelId(app.isPackaged ? "com.beatsabermaker.app" : process.execPath);
 // Dark title bar on Windows even when the system uses the light theme.
 nativeTheme.themeSource = "dark";
 if (process.env.BSM_USER_DATA_DIR) {
@@ -30,6 +33,8 @@ let mainWindow: BrowserWindow | null = null;
 let engineManager: EngineManager | null = null;
 let queueManager: QueueManager | null = null;
 let mapServer: MapServer | null = null;
+let background: Background | null = null;
+let quitting = false;
 
 function sendToWindow(channel: string, payload: unknown): void {
   try {
@@ -98,12 +103,7 @@ function createWindow(): BrowserWindow {
 
 if (gotLock) {
   app.on("second-instance", () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) {
-        mainWindow.restore();
-      }
-      mainWindow.focus();
-    }
+    background?.show();
   });
 
   app.whenReady().then(async () => {
@@ -146,9 +146,11 @@ if (gotLock) {
       logger,
       onChange: (items) => {
         sendToWindow("bsm:queueChanged", items);
+        background?.queueChanged(items);
       },
       onProgress: (ev) => {
         sendToWindow("bsm:queueProgress", ev);
+        if (queueManager) background?.queueChanged(queueManager.getItems(), ev.pct);
       },
       onLibraryChanged: (entries) => {
         sendToWindow("bsm:libraryChanged", entries);
@@ -190,9 +192,22 @@ if (gotLock) {
     }
 
     mainWindow = createWindow();
+    const queue = queueManager;
+    background = setupBackground({
+      window: mainWindow,
+      settingsStore,
+      getItems: () => queue.getItems(),
+      stopEngine: () => engine.stop(),
+      isQuitting: () => quitting,
+      quit: () => app.quit(),
+      send: sendToWindow,
+    });
+    // Windows is shutting down: nothing may hold it up.
+    mainWindow.on("session-end", () => {
+      quitting = true;
+    });
   });
 
-  let quitting = false;
   app.on("before-quit", (ev) => {
     if (quitting || (!queueManager && !engineManager)) {
       return;

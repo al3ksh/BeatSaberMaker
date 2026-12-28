@@ -6,6 +6,10 @@ export interface Settings {
   device: DevicePref;
   exportDir: string;
   engineVersionInstalled: string | null;
+  /** Closing the window leaves the app in the tray; false quits it. */
+  closeToTray?: boolean;
+  /** The first time in the tray has been explained. */
+  trayExplained?: boolean;
 }
 
 export interface YouTubeItem {

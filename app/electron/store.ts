@@ -47,6 +47,8 @@ export class SettingsStore {
           typeof parsed.engineVersionInstalled === "string" || parsed.engineVersionInstalled === null
             ? parsed.engineVersionInstalled
             : this.defaults.engineVersionInstalled,
+        closeToTray: parsed.closeToTray !== false,
+        trayExplained: parsed.trayExplained === true,
       };
     } catch {
       return { ...this.defaults };

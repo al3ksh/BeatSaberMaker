@@ -1,4 +1,4 @@
-import { Cpu, Download, FileText, FolderOpen } from "lucide-react";
+import { AppWindow, Cpu, Download, FileText, FolderOpen } from "lucide-react";
 import { useState } from "react";
 import { EN } from "../i18n/en";
 import type { DevicePref, EngineInfo, Settings, UpdateStatus } from "../types";
@@ -26,6 +26,7 @@ export function SettingsView({
 }: SettingsViewProps) {
   const [folderError, setFolderError] = useState<string | null>(null);
   useBackdrop(true, "same");
+  const closing = settings.closeToTray === false ? "quit" : "tray";
 
   async function save(partial: Partial<Settings>) {
     onSettingsSaved(await window.bsm.saveSettings(partial));
@@ -125,6 +126,24 @@ export function SettingsView({
                   label: S.devices[value],
                 }))}
                 onChange={(device) => void save({ device: device as DevicePref })}
+              />
+            </div>
+            <div>
+              <AppWindow />
+              <span>
+                <b>{S.closeLabel}</b>
+                <small>{S.closeHint[closing]}</small>
+              </span>
+              <Select
+                className="down"
+                ariaLabel={S.closeLabel}
+                value={closing}
+                options={(["tray", "quit"] as const).map((value) => ({
+                  value,
+                  label: S.close[value],
+                  short: S.closeShort[value],
+                }))}
+                onChange={(next) => void save({ closeToTray: next === "tray" })}
               />
             </div>
             <div>

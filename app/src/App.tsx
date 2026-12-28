@@ -189,6 +189,19 @@ export function App() {
     setTab("library");
   }
 
+  useEffect(() => {
+    // Nobody sees the preview in the tray, but its music would go on.
+    const unsubHidden = window.bsm?.onHidden?.(() => setPreviewFolder(null));
+    const unsubOpen = window.bsm?.onOpenMap?.((id) => {
+      setPreviewFolder(null);
+      openMap(id);
+    });
+    return () => {
+      unsubHidden?.();
+      unsubOpen?.();
+    };
+  }, []);
+
   // A map that has just been finished is new in My Maps, and says so unless the queue is open.
   const statuses = useRef(new Map<string, QueueItem["status"]>());
   useEffect(() => {

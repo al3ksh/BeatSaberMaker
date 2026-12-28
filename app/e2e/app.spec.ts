@@ -196,4 +196,31 @@ test.describe("BeatSaberMaker Electron E2E", () => {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  test("5. closing the window leaves the app in the tray, and a second start brings it back", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bsm-e2e-tray-"));
+    const cl = path.join(tmp, "CustomLevels");
+    fs.mkdirSync(cl, { recursive: true });
+    const { electronApp, page } = await launchApp({ BSM_FAKE_DETECTED_CL: cl });
+    const visible = () =>
+      electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.isVisible()));
+    try {
+      await expect(page.getByPlaceholder(/spotify link/i)).toBeVisible();
+      await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+      await expect.poll(visible).toEqual([false]);
+      await electronApp.evaluate(({ app }) => app.emit("second-instance"));
+      await expect.poll(visible).toEqual([true]);
+
+      await page.getByRole("button", { name: "Settings" }).click();
+      await page.getByRole("combobox", { name: "When closed" }).click();
+      await page.getByRole("option", { name: "Quits the app" }).getByRole("button").click();
+      await expect(page.getByText("The queue waits")).toBeVisible();
+      const closed = electronApp.waitForEvent("close");
+      await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+      await closed;
+    } finally {
+      await electronApp.close().catch(() => {});
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });
