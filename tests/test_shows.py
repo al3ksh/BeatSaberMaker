@@ -4,7 +4,8 @@ import pytest
 from bsmaker.formats.events import FRAMES_PER_SECOND
 from bsmaker.formats.model import Arc, Bomb, Chain, Layers, Note, Obstacle
 from bsmaker.playability.layers import check_layers, wall_cells
-from bsmaker.shows import MIN_BREAK_S, SHOW_SPACING_S, add_shows
+from bsmaker.shows import (
+    _PATTERNS, _TUNNELS, MAX_STEP_S, MIN_BREAK_S, MIN_WALL_STEP_S, SHOW_SPACING_S, add_shows, map_energy)
 
 BPM = 120.0
 REACTION = 0.7
@@ -35,8 +36,8 @@ def mel(duration=120.0, level=0.0, parts=()):
     return m
 
 
-def run(notes, sound, level=3, seed=0, duration=120.0, **layers):
-    return add_shows(notes, sound, BPM, 0.0, duration, level, seed, REACTION, **layers)
+def run(notes, sound, level=3, seed=0, duration=120.0, nps=5.0, styles=(), bpm=BPM, **layers):
+    return add_shows(notes, sound, bpm, 0.0, duration, level, seed, REACTION, nps, styles, **layers)
 
 
 BREAKS = [(10.0, 15.0), (30.0, 32.5), (50.0, 54.0), (70.0, 78.0), (95.0, 98.0)]
@@ -57,7 +58,8 @@ def test_all_kinds_appear_and_never_break_a_rule():
         layers = Layers(tuple(r.bombs), tuple(r.obstacles), tuple(r.arcs), (), (), False, 0)
         assert check_layers(notes, layers) == []
     assert kinds == {"arcs", "walls", "bombs"}
-    assert {"tunnel", "low_wave", "low_steps", "pulses"} <= names
+    assert {"tunnel", "tunnel_floor", "pulses", "gates", "zipper", "corridor"} <= names
+    assert any(n.startswith("arcs+") for n in names)
 
 
 def test_middle_columns_stay_free_and_notes_have_room():
@@ -128,7 +130,7 @@ def test_rising_music_builds_up():
     notes = song([(30.0, 37.0)])
     sound = mel(parts=[(30.0, 32.3, -1.5), (34.6, 37.0, 1.0)])
     names = {s.name for k in range(20) for s in run(notes, sound, seed=k).shows if s.kind == "walls"}
-    assert names and names <= {"stairs", "corridor"}
+    assert names == {"stairs", "countdown"}
 
 
 def test_learned_decor_makes_room_but_a_duck_wall_stays():
@@ -155,7 +157,7 @@ def test_number_and_spacing_of_shows():
 def test_level_zero_bad_tempo_and_few_notes_change_nothing():
     notes, wall = song(BREAKS), Obstacle(12.0, 24.0, 1.0, 2.0, 0, 0, 1, 5)
     assert run(notes, mel(), level=0, obstacles=[wall]).obstacles == [wall]
-    assert add_shows(notes, mel(), 0.0, 0.0, 120.0, 3, 0, REACTION).shows == ()
+    assert add_shows(notes, mel(), 0.0, 0.0, 120.0, 3, 0, REACTION, 5.0).shows == ()
     assert run([], mel()).shows == () and run(notes[:1], mel()).shows == ()
     assert run(notes, np.zeros((0, 80), np.float32)).shows == ()
 
@@ -163,9 +165,9 @@ def test_level_zero_bad_tempo_and_few_notes_change_nothing():
 def test_same_seed_same_show_and_fast_tempo_does_not_strobe():
     notes = song(BREAKS)
     assert run(notes, mel(), seed=5) == run(notes, mel(), seed=5)
-    r = add_shows(notes, mel(), 400.0, 0.0, 120.0, 3, 1, REACTION)
+    r = run(notes, mel(), bpm=400.0, seed=1)
     times = sorted({o.time_s for o in (*r.obstacles, *r.bombs)})
-    assert times and min(b - a for a, b in zip(times, times[1:])) >= 0.2
+    assert times and min(b - a for a, b in zip(times, times[1:])) >= MIN_WALL_STEP_S - 1e-6
 
 
 def test_no_bomb_and_no_inner_wall_along_a_show_arc():
@@ -183,3 +185,65 @@ def test_a_later_arc_of_the_same_hand_does_not_stop_a_show_arc(start):
     later = [Arc(start, start * 2, c, 1 + c, 0, 1, start + 0.5, start * 2 + 1, 1 + c, 0, 1) for c in (0, 1)]
     r = run(song([(30.0, 32.0)]), mel(), arcs=later)
     assert sorted(a.color for a in r.arcs if a.time_s == 30.0) == [0, 1]
+
+
+def seen(nps, bpm=BPM, styles=(), seeds=60):
+    notes, sound = song(BREAKS), mel()
+    return [(s, r) for k in range(seeds)
+            for r in [run(notes, sound, seed=k, nps=nps, bpm=bpm, styles=styles)] for s in r.shows]
+
+
+def share(shows, kind):
+    return sum(s.kind == kind for s, _ in shows) / len(shows)
+
+
+def test_easy_maps_get_calm_shows_and_dense_maps_wild_ones():
+    easy, wild = seen(1.5), seen(6.5)
+    assert share(easy, "bombs") == 0 and share(wild, "bombs") > 0.2
+    assert share(easy, "arcs") > share(wild, "arcs")
+    easy_names = {s.name for s, _ in easy if s.kind == "walls"}
+    wild_names = {s.name for s, _ in wild if s.kind == "walls"}
+    assert "rails" in easy_names and not {"zipper", "pulses", "gates"} & easy_names
+    assert "zipper" in wild_names and not {"rails", "canopy", "low_wave"} & wild_names
+    walls = lambda shows: np.mean([len(r.obstacles) for _, r in shows])  # noqa: E731
+    assert walls(wild) > walls(easy)
+
+
+def test_every_pattern_is_used_somewhere():
+    names = {s.name.removeprefix("arcs+") for nps in (1.5, 3.0, 5.0, 7.0) for s, _ in seen(nps)}
+    rising = mel(parts=[(a, a + (b - a) / 2.2, -1.5) for a, b in BREAKS])
+    names |= {s.name.removeprefix("arcs+") for k in range(30)
+              for s in run(song(BREAKS), rising, seed=k).shows}
+    assert set(_PATTERNS) | set(_TUNNELS) <= names
+
+
+def test_songs_differ_even_with_the_same_seed():
+    looks = {tuple(s.name for s in run(song(BREAKS), mel(), duration=120.0 + k).shows) for k in range(12)}
+    assert len(looks) >= 8
+
+
+@pytest.mark.parametrize("bpm", [60.0, 90.0, 175.0, 300.0])
+def test_rules_hold_and_the_rhythm_fits_at_any_tempo(bpm):
+    notes = song(BREAKS)
+    for nps in (1.5, 3.5, 6.5):
+        for _, r in seen(nps, bpm=bpm, seeds=12):
+            layers = Layers(tuple(r.bombs), tuple(r.obstacles), tuple(r.arcs), (), (), False, 0)
+            assert check_layers(notes, layers) == []
+            for q in (r.obstacles, r.bombs):
+                times = sorted({o.time_s for o in q})
+                gaps = [y - x for x, y in zip(times, times[1:]) if y - x < 5]
+                assert not gaps or min(gaps) >= MIN_WALL_STEP_S - 1e-6
+    assert MAX_STEP_S < 1.0
+
+
+def test_style_moves_the_energy():
+    assert map_energy(3.0, ("speed",)) > map_energy(3.0) > map_energy(3.0, ("accuracy",))
+    assert map_energy(0.5) == 0.0 and map_energy(20.0, ("speed",)) == 1.0
+
+
+def test_walls_around_an_arc_stay_beside_the_track():
+    framed = [r for nps in (1.5, 6.5) for s, r in seen(nps) if s.name.startswith("arcs+")]
+    assert len(framed) > 10
+    for r in framed:
+        for a in r.arcs:
+            assert not any(wall_cells(o) and a.time_s < o.time_s < a.tail_time_s for o in r.obstacles)

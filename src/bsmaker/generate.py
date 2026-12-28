@@ -536,7 +536,7 @@ def generate_map(
         )
         shown = add_shows(
             lv.notes, mel, base_grid.bpm, lv.grid.offset_s, duration_s, decor_level, seed,
-            reaction_time(lv.target_nps), arcs=lv.arcs, chains=lv.chains,
+            reaction_time(lv.target_nps), lv.target_nps, styles, arcs=lv.arcs, chains=lv.chains,
             obstacles=lv.obstacles, bombs=lv.bombs,
         )
         lv.arcs, lv.obstacles, lv.bombs = shown.arcs, shown.obstacles, shown.bombs

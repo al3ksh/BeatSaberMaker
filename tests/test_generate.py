@@ -28,6 +28,7 @@ from bsmaker.models.timing.decode import LoadedTiming
 from bsmaker.models.timing.model import TimingConfig, TimingModel
 from bsmaker.playability.checker import Violation, check
 from bsmaker.playability.config import PlayabilityConfig
+from bsmaker.shows import ShowResult
 from bsmaker.playability.layers import check_layers
 
 STATS = {
@@ -512,6 +513,8 @@ def test_multi_level_decor_is_generated_per_level(models, tmp_path, monkeypatch)
         return obs, bombs, rep
 
     monkeypatch.setattr(G, "generate_decor", fake_decor)
+    monkeypatch.setattr(  # shows in breaks would add walls of their own
+        G, "add_shows", lambda *a, arcs, chains, obstacles, bombs: ShowResult(arcs, obstacles, bombs))
     res = generate_map(
         audio, levels=("Easy", "ExpertPlus"), styles=("tech",), seed=1,
         out_dir=tmp_path / "out", timing=models[0], pattern=models[1],
