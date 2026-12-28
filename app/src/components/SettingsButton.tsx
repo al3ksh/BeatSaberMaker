@@ -1,13 +1,13 @@
-import { Settings as SettingsIcon } from "lucide-react";
 import { EN } from "../i18n/en";
 import type { UpdateStatus } from "../types";
-import { Button } from "./ui/primitives";
 
 export function SettingsButton({
   updateState,
+  current,
   onClick,
 }: {
   updateState: UpdateStatus["state"];
+  current?: boolean;
   onClick: () => void;
 }) {
   const busy = updateState === "available" || updateState === "downloading";
@@ -18,24 +18,24 @@ export function SettingsButton({
       ? EN.nav.settingsUpdateReady
       : EN.nav.settings;
   return (
-    <Button
-      variant="secondary"
-      size="sm"
-      onClick={onClick}
+    <button
+      type="button"
+      className="tab"
+      aria-current={current ? "page" : undefined}
       aria-label={label}
       title={label}
-      className="relative rounded-xl px-2.5 h-8 w-8 p-0"
+      onClick={onClick}
     >
-      <SettingsIcon className="h-4 w-4" />
+      {EN.nav.settings}
       {(busy || ready) && (
         <span
           data-testid="settings-update-dot"
           aria-hidden="true"
-          className={`absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-zinc-950 ${
-            busy ? "bg-blue-500 animate-pulse" : "bg-emerald-500"
+          className={`absolute top-3 -right-2 h-1.5 w-1.5 rounded-full ${
+            busy ? "bg-blue-500 animate-pulse motion-reduce:animate-none" : "bg-emerald-500"
           }`}
         />
       )}
-    </Button>
+    </button>
   );
 }

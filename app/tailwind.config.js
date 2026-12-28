@@ -5,11 +5,11 @@ module.exports = {
     extend: {
       colors: {
         bs: {
-          bg: "#09090b",
-          surface: "#18181b",
-          border: "#27272a",
-          red: "#ef4444",
-          blue: "#3b82f6",
+          bg: "#25232c",
+          surface: "#1c1a22",
+          border: "#3d3a47",
+          red: "#e2454c",
+          blue: "#3f9ce2",
         },
       },
     },

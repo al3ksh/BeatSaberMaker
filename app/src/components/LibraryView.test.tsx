@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { LibraryEntry } from "../types";
 import { LibraryView } from "./LibraryView";
@@ -46,9 +46,9 @@ describe("LibraryView", () => {
     const onRegenerate = vi.fn();
     const onPreview = vi.fn();
     render(<LibraryView onRegenerate={onRegenerate} onPreview={onPreview} />);
-    expect(await screen.findByText("GHOST")).toBeInTheDocument();
+    expect(await screen.findAllByText("GHOST")).toHaveLength(2); // row and panel
 
-    fireEvent.click(screen.getByRole("button", { name: /preview/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     expect(onPreview).toHaveBeenCalledWith(entry.folder);
 
     fireEvent.click(screen.getByRole("button", { name: /regenerate/i }));
@@ -74,7 +74,7 @@ describe("LibraryView", () => {
     };
     const onRegenerate = vi.fn();
     render(<LibraryView onRegenerate={onRegenerate} />);
-    expect(await screen.findByText("GHOST")).toBeInTheDocument();
+    expect(await screen.findAllByText("GHOST")).toHaveLength(2);
 
     fireEvent.click(screen.getByRole("button", { name: /regenerate/i }), { shiftKey: true });
     expect(onRegenerate).toHaveBeenCalledWith(entry, true);
@@ -95,18 +95,20 @@ describe("LibraryView", () => {
     };
     render(<LibraryView onRegenerate={vi.fn()} />);
 
-    expect(await screen.findByText("Track 1")).toBeInTheDocument();
+    const list = () => within(screen.getByTestId("library-list"));
+    await screen.findByTestId("library-list");
+    expect(list().getByText("Track 1")).toBeInTheDocument();
     expect(screen.queryByText("Track 7")).not.toBeInTheDocument();
     expect(screen.getByText(/Page 1 of 2/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /next/i }));
-    expect(screen.getByText("Track 7")).toBeInTheDocument();
+    expect(list().getByText("Track 7")).toBeInTheDocument();
     expect(screen.queryByText("Track 1")).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByPlaceholderText(/filter by title/i), {
+    fireEvent.change(screen.getByPlaceholderText("Filter"), {
       target: { value: "SpecialArtist" },
     });
-    expect(screen.getByText("Track 8")).toBeInTheDocument();
+    expect(list().getByText("Track 8")).toBeInTheDocument();
     expect(screen.queryByText("Track 7")).not.toBeInTheDocument();
   });
 
@@ -128,7 +130,7 @@ describe("LibraryView", () => {
       />,
     );
 
-    expect(screen.getByText("First Map")).toBeInTheDocument();
+    expect(screen.getAllByText("First Map")).toHaveLength(2);
     expect(screen.queryByText("Queued Map")).not.toBeInTheDocument();
 
     rerender(

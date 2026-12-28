@@ -28,14 +28,13 @@ describe("English i18n dictionary", () => {
     expect(formatErrorEn("unknown_future_code")).toBe(ERRORS_EN.internal);
   });
 
-  it("includes labels for all supported environments, 2-step wizard, and queue UI", () => {
-    expect(Object.keys(ENVIRONMENT_LABELS_EN)).toHaveLength(11);
-    expect(EN.wizard.steps.song).toBe("Song");
-    expect(EN.wizard.steps.map).toBe("Map");
+  it("includes labels for all supported environments, the wizard and the queue", () => {
+    expect(Object.keys(ENVIRONMENT_LABELS_EN)).toHaveLength(39);
+    expect(EN.wizard.song.heading).toBe("Pick a song");
+    expect(EN.wizard.map.title).toBe("Choose levels");
     expect(EN.nav.queue).toBe("Queue");
     expect(EN.wizard.map.addToQueue).toMatch(/add to queue/i);
     expect(EN.wizard.map.queueRegenerate).toMatch(/queue regeneration/i);
-    expect(EN.queue.sections.nowRunning).toBeTruthy();
     expect(EN.queue.sections.upNext).toBeTruthy();
     expect(EN.queue.sections.finished).toBeTruthy();
     expect(EN.queue.status.waiting).toBeTruthy();
@@ -44,7 +43,7 @@ describe("English i18n dictionary", () => {
     expect(EN.queue.status.done).toBeTruthy();
     expect(EN.queue.status.failed).toBeTruthy();
     expect(EN.queue.status.cancelled).toBeTruthy();
-    expect(EN.queue.emptyTitle).toBeTruthy();
+    expect(EN.queue.emptyDesc).toBeTruthy();
     expect(EN.queue.clearFinished).toBeTruthy();
     expect(EN.queue.retry).toBeTruthy();
     expect(EN.queue.openQueue).toBeTruthy();

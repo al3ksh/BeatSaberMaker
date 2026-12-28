@@ -88,13 +88,10 @@ test.describe("BeatSaberMaker Electron E2E", () => {
       await page.getByText("Camellia - GHOST").click();
       await page.getByRole("button", { name: "Next" }).click();
 
+      // Adding a map opens the queue; the finished one is shown in the panel on the right
       await page.getByRole("button", { name: "Add to Queue" }).click();
-      await expect(page.getByPlaceholder(/search youtube/i)).toBeVisible();
-
-      await page.getByRole("navigation").getByRole("button", { name: /Queue/i }).click();
       const finishedSection = page.getByTestId("queue-section-finished");
-      await expect(finishedSection.getByRole("button", { name: "Details" })).toBeVisible();
-      await finishedSection.getByRole("button", { name: "Details" }).click();
+      await page.getByRole("button", { name: "Details" }).click();
       await expect(page.getByText(/layer models/i)).toBeVisible();
       // Default pack has three difficulties, each with its own walls/bombs
       const levelsTable = page.getByTestId("done-levels-table");
@@ -107,7 +104,7 @@ test.describe("BeatSaberMaker Electron E2E", () => {
 
       // Switch to Library
       await page.getByRole("navigation").getByRole("button", { name: "My Maps" }).click();
-      await expect(page.getByText("GHOST")).toBeVisible();
+      await expect(page.getByTestId("library-list").getByText("GHOST")).toBeVisible();
 
       // Export ZIP
       await page.getByRole("button", { name: "Export ZIP" }).click();
@@ -122,8 +119,7 @@ test.describe("BeatSaberMaker Electron E2E", () => {
       expect(savedSeed).toBeGreaterThan(0);
 
       await page.getByRole("button", { name: "Queue Regeneration" }).click();
-      await page.getByRole("navigation").getByRole("button", { name: /Queue/i }).click();
-      await expect(finishedSection.getByRole("button", { name: "Details" })).toHaveCount(2);
+      await expect(finishedSection.getByTestId("queue-finished-title")).toHaveCount(2);
 
       const afterRegenFolders = fs.readdirSync(cl);
       expect(afterRegenFolders).toHaveLength(1);
@@ -160,16 +156,12 @@ test.describe("BeatSaberMaker Electron E2E", () => {
       await page.getByRole("button", { name: "Next" }).click();
 
       await page.getByRole("button", { name: "Add to Queue" }).click();
-      await expect(page.getByPlaceholder(/search youtube/i)).toBeVisible();
-
-      await page.getByRole("navigation").getByRole("button", { name: /Queue/i }).click();
-      const nowSection = page.getByTestId("queue-section-now");
-      await expect(nowSection).toBeVisible();
-      await nowSection.getByRole("button", { name: "Cancel" }).click();
+      await expect(page.getByTestId("queue-section-now")).toBeVisible();
+      await page.getByRole("button", { name: "Cancel", exact: true }).click();
 
       const finishedSection = page.getByTestId("queue-section-finished");
       await expect(finishedSection.getByText("Cancelled")).toBeVisible();
-      await expect(finishedSection.getByRole("button", { name: "Retry" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
 
       await page.getByRole("navigation").getByRole("button", { name: "My Maps" }).click();
       await expect(page.getByText(/haven't generated any maps yet/i)).toBeVisible();
@@ -197,11 +189,11 @@ test.describe("BeatSaberMaker Electron E2E", () => {
       await page.getByRole("button", { name: "Next" }).click();
 
       await page.getByRole("button", { name: "Add to Queue" }).click();
-      await page.getByRole("navigation").getByRole("button", { name: /Queue/i }).click();
 
       const finishedSection = page.getByTestId("queue-section-finished");
-      await expect(finishedSection.getByText(/unexpected engine error/i)).toBeVisible();
-      await expect(finishedSection.getByRole("button", { name: "Open Logs" })).toBeVisible();
+      await expect(finishedSection.getByText("Failed")).toBeVisible();
+      await expect(page.getByText(/unexpected engine error/i)).toBeVisible();
+      await expect(page.getByRole("button", { name: "Open Logs" })).toBeVisible();
       const bodyText = await page.locator("body").innerText();
       expect(bodyText).not.toMatch(/traceback|secret internal error/i);
     } finally {

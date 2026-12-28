@@ -1,31 +1,20 @@
 import { useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
-import {
-  AlertTriangle,
-  Cpu,
-  FolderHeart,
-  ListOrdered,
-  PlusCircle,
-  X,
-} from "lucide-react";
-import appIcon from "./assets/icon.png";
 import { EN, extractErrorCode, formatErrorEn } from "./i18n/en";
-import { EngineForgeAnimation } from "./components/EngineForgeAnimation";
 import { FirstRun } from "./components/FirstRun";
 import { LibraryView } from "./components/LibraryView";
-import { QueueAddedNotice } from "./components/QueueAddedNotice";
 import { QueuePanel } from "./components/QueuePanel";
 import { QueueStatusBar } from "./components/QueueStatusBar";
 import { SettingsButton } from "./components/SettingsButton";
-import { SettingsModal } from "./components/SettingsModal";
-import { Badge, Button, SegmentedControl, cn } from "./components/ui/primitives";
+import { SettingsView } from "./components/SettingsView";
+import { Toast } from "./components/Toast";
 import { Wizard } from "./components/wizard/Wizard";
 import { useQueue } from "./hooks/useQueue";
 import { MapViewer } from "./viewer/components/MapViewer";
+import { finalizeConfig } from "./lib/mapConfig";
 import { mergeUpdateStatus } from "./lib/updateStatus";
 import type { EngineInfo, LibraryEntry, Settings, StartupState, UpdateStatus } from "./types";
 
-type Tab = "create" | "queue" | "library";
+type Tab = "create" | "queue" | "library" | "settings";
 
 const GITHUB_REPO_URL = "https://github.com/al3ksh/BeatSaberMaker";
 const NOTICE_TIMEOUT_MS = 4000;
@@ -37,7 +26,6 @@ export function App() {
   const [needsFirstRun, setNeedsFirstRun] = useState(false);
   const [tab, setTab] = useState<Tab>("create");
   const [regenerateTarget, setRegenerateTarget] = useState<LibraryEntry | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({ state: "idle" });
   const [libraryEntries, setLibraryEntries] = useState<LibraryEntry[]>([]);
   const [libraryCovers, setLibraryCovers] = useState<Record<string, string>>({});
@@ -183,10 +171,7 @@ export function App() {
         artist: entry.artist || "Unknown",
         coverPath: entry.coverCachePath,
         thumbnailUrl: libraryCovers[entry.id] ?? null,
-        config: {
-          ...entry.config,
-          mode: "custom",
-        },
+        config: finalizeConfig(entry.config),
         regenerateId: entry.id,
       });
       if (mountedRef.current) {
@@ -200,287 +185,201 @@ export function App() {
     }
   }
 
-  const viewKey = !startup || !settings ? "splash" : needsFirstRun ? "first-run" : "main";
+  function regenerate(entry: LibraryEntry, immediate?: boolean) {
+    if (immediate) {
+      void handleImmediateRegenerate(entry);
+    } else {
+      setRegenerateTarget(entry);
+      setTab("create");
+    }
+  }
 
-  const queueTabBadge =
-    activeQueueCount > 0 || queue.failedCount > 0 ? (
-      <span className="inline-flex items-center gap-1 ml-0.5">
-        {activeQueueCount > 0 && (
-          <span
-            data-testid="queue-tab-count"
-            className={cn(
-              "rounded-full px-1.5 py-0 text-[10px] font-mono font-semibold tabular-nums leading-4",
-              tab === "queue"
-                ? "bg-white/20 text-white"
-                : "bg-blue-500/20 text-blue-300 border border-blue-500/35",
-            )}
-          >
-            {activeQueueCount}
-          </span>
-        )}
-        {queue.failedCount > 0 && (
-          <span
-            data-testid="queue-tab-failed-dot"
-            aria-hidden="true"
-            className="h-2 w-2 rounded-full bg-red-400"
-          />
-        )}
-      </span>
-    ) : undefined;
+  if (!startup || !settings) {
+    return (
+      <div className="h-screen flex flex-col items-center justify-center gap-4">
+        <span className="logo" aria-hidden="true">
+          <i />
+          <i />
+        </span>
+        <p>{EN.appName}</p>
+        <p className="d">{EN.common.startingEngine}</p>
+      </div>
+    );
+  }
+
+  if (needsFirstRun) {
+    return (
+      <FirstRun
+        startup={startup}
+        onComplete={(nextSettings, nextInfo) => {
+          setSettings(nextSettings);
+          if (nextInfo) setInfo(nextInfo);
+          setNeedsFirstRun(false);
+        }}
+      />
+    );
+  }
+
+  const tabs: Array<[Tab, string]> = [
+    ["create", EN.nav.create],
+    ["queue", EN.nav.queue],
+    ["library", EN.nav.library],
+  ];
 
   return (
-    <div className="h-screen overflow-hidden bg-zinc-950 bg-[radial-gradient(ellipse_80%_45%_at_50%_0%,rgba(39,39,42,0.28),transparent)] text-zinc-100 flex flex-col">
-      <AnimatePresence mode="wait">
-        {viewKey === "splash" && (
-          <motion.div
-            key="splash"
-            initial={{ opacity: 0, scale: 0.97 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.985 }}
-            transition={{ duration: 0.22, ease: "easeOut" }}
-            className="h-full w-full flex flex-col items-center justify-center gap-7 px-6"
+    <>
+      <div className="shell">
+        <header className="top">
+          <button
+            type="button"
+            className="logo cursor-pointer"
+            aria-label={EN.appName}
+            title={GITHUB_REPO_URL}
+            onClick={() => window.bsm?.openExternalUrl?.(GITHUB_REPO_URL)}
           >
-            <motion.div
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.28, ease: "easeOut" }}
-              className="flex items-center gap-4"
-            >
-              <img
-                src={appIcon}
-                alt={EN.appName}
-                className="h-16 w-16 rounded-2xl shadow-xl shadow-black/60"
-              />
-              <div>
-                <div className="text-2xl font-semibold tracking-tight text-zinc-100">
-                  {EN.appName}
-                </div>
-                <div className="text-sm text-zinc-400">{EN.common.startingEngine}</div>
-              </div>
-            </motion.div>
-            <EngineForgeAnimation />
-          </motion.div>
-        )}
-
-        {viewKey === "first-run" && startup && (
-          <motion.div
-            key="first-run"
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.22, ease: "easeOut" }}
-            className="h-full w-full"
-          >
-            <FirstRun
-              startup={startup}
-              onComplete={(nextSettings, nextInfo) => {
-                setSettings(nextSettings);
-                if (nextInfo) setInfo(nextInfo);
-                setNeedsFirstRun(false);
-              }}
-            />
-          </motion.div>
-        )}
-
-        {viewKey === "main" && startup && settings && (
-          <motion.div
-            key="main"
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.22, ease: "easeOut" }}
-            className="h-full w-full flex flex-col"
-          >
-            <header className="shrink-0 border-b border-zinc-800/80 bg-zinc-950/90 px-6 py-2.5 flex items-center justify-between gap-4">
-              <div className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => window.bsm?.openExternalUrl?.(GITHUB_REPO_URL)}
-                  title={GITHUB_REPO_URL}
-                  className="flex items-center gap-2.5 rounded-xl py-0.5 pr-1.5 hover:opacity-85 transition-opacity cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-                >
-                  <img
-                    src={appIcon}
-                    alt={EN.appName}
-                    className="h-8 w-8 rounded-lg shadow-sm"
-                  />
-                  <div className="flex items-baseline gap-2">
-                    <span className="font-semibold tracking-tight text-zinc-100">
-                      {EN.appName}
-                    </span>
-                    <span className="text-[11px] font-mono text-zinc-500 hidden sm:inline">
-                      v{startup.appVersion}
-                    </span>
-                  </div>
-                </button>
-                {info && !info.cuda_available && (
-                  <Badge variant="amber">
-                    <Cpu className="h-3 w-3" />
-                    {EN.settings.devices.cpu}
-                  </Badge>
+            <i />
+            <i />
+          </button>
+          <nav aria-label={EN.nav.label}>
+            {tabs.map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className="tab"
+                aria-current={tab === key ? "page" : undefined}
+                onClick={() => setTab(key)}
+              >
+                {label}
+                {key === "queue" && activeQueueCount > 0 && (
+                  <>
+                    {" "}
+                    <span data-testid="queue-tab-count">{activeQueueCount}</span>
+                  </>
                 )}
-              </div>
-
-              <nav className="flex items-center gap-2">
-                <SegmentedControl
-                  size="sm"
-                  value={tab}
-                  onChange={setTab}
-                  options={[
-                    {
-                      value: "create",
-                      label: EN.nav.create,
-                      icon: <PlusCircle className="h-3.5 w-3.5" />,
-                    },
-                    {
-                      value: "queue",
-                      label: EN.nav.queue,
-                      icon: <ListOrdered className="h-3.5 w-3.5" />,
-                      badge: queueTabBadge,
-                    },
-                    {
-                      value: "library",
-                      label: EN.nav.library,
-                      icon: <FolderHeart className="h-3.5 w-3.5" />,
-                    },
-                  ]}
-                />
-
-                <SettingsButton
-                  updateState={updateStatus.state}
-                  onClick={() => setSettingsOpen(true)}
-                />
-              </nav>
-            </header>
-
-            {updateStatus.state === "downloaded" && (
-              <div className="shrink-0 bg-blue-600/20 border-b border-blue-500/30 px-6 py-2 flex items-center justify-between text-xs text-blue-200">
-                <span>{EN.updateBanner.ready}</span>
-                <Button size="sm" onClick={() => window.bsm.installUpdate()}>
-                  {EN.updateBanner.action}
-                </Button>
-              </div>
-            )}
-
-            <main className="flex-1 min-h-0 flex flex-col max-w-4xl w-full mx-auto px-6 py-5 overflow-hidden">
-              {tab === "library" && libraryNoticeTitle && (
-                <QueueAddedNotice
-                  title={libraryNoticeTitle}
-                  className="mb-3"
-                  onViewQueue={() => {
-                    dismissLibraryNotice();
-                    setTab("queue");
-                  }}
-                  onDismiss={dismissLibraryNotice}
-                />
-              )}
-
-              {tab === "library" && libraryNoticeError && (
-                <div
-                  role="alert"
-                  className="shrink-0 mb-3 flex items-center justify-between gap-3 rounded-xl bg-red-500/10 border border-red-500/30 px-3.5 py-2 text-xs text-red-200"
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <AlertTriangle className="h-4 w-4 text-red-400 shrink-0" />
-                    <span className="truncate">{libraryNoticeError}</span>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label={EN.common.close}
-                    onClick={dismissLibraryNotice}
-                    className="rounded p-1 text-red-300/80 hover:text-red-100 hover:bg-red-500/20 transition-colors cursor-pointer"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              )}
-
-              {tab === "create" && (
-                <Wizard
-                  regenerateTarget={regenerateTarget}
-                  palettes={info?.palettes}
-                  onClearRegenerate={() => setRegenerateTarget(null)}
-                  onGoToQueue={() => setTab("queue")}
-                />
-              )}
-
-              {tab === "queue" && (
-                <QueuePanel
-                  items={queue.items}
-                  palettes={info?.palettes}
-                  onCancel={(id) => {
-                    void queue.actions.cancel(id);
-                  }}
-                  onRetry={(id) => {
-                    void queue.actions.retry(id);
-                  }}
-                  onMove={(id, dir) => {
-                    void queue.actions.move(id, dir);
-                  }}
-                  onClearFinished={() => {
-                    void queue.actions.clearFinished();
-                  }}
-                  onPreview={(folder) => setPreviewFolder(folder)}
-                  onGoToCreate={() => setTab("create")}
-                />
-              )}
-
-              {tab === "library" && (
-                <LibraryView
-                  initialEntries={libraryEntries}
-                  initialCovers={libraryCovers}
-                  initialLoaded={libraryLoaded}
-                  onEntriesChanged={(next) => {
-                    setLibraryEntries(next);
-                    setLibraryLoaded(true);
-                  }}
-                  onCoversChanged={(next) => {
-                    setLibraryCovers(next);
-                  }}
-                  onPreview={(folder) => setPreviewFolder(folder)}
-                  onRegenerate={(entry, immediate) => {
-                    if (immediate) {
-                      void handleImmediateRegenerate(entry);
-                    } else {
-                      setRegenerateTarget(entry);
-                      setTab("create");
-                    }
-                  }}
-                  onGoToCreate={() => setTab("create")}
-                />
-              )}
-            </main>
-
+                {key === "queue" && queue.failedCount > 0 && (
+                  <span
+                    data-testid="queue-tab-failed-dot"
+                    aria-hidden="true"
+                    className="absolute top-3 -right-2 h-1.5 w-1.5 rounded-full bg-[color:var(--red)]"
+                  />
+                )}
+              </button>
+            ))}
+          </nav>
+          <div className="ml-auto flex h-full min-w-0 items-center gap-7">
             {tab !== "queue" && (
-              <QueueStatusBar
-                items={queue.items}
-                onOpenQueue={() => setTab("queue")}
-                onCancelActive={(id) => {
-                  void queue.actions.cancel(id);
-                }}
-              />
+              <QueueStatusBar items={queue.items} onOpenQueue={() => setTab("queue")} />
             )}
-
-            {previewFolder && (
-              <MapViewer
-                folder={previewFolder}
-                onClose={() => setPreviewFolder(null)}
-                onSwitchFolder={(nextFolder) => setPreviewFolder(nextFolder)}
-              />
+            {info && !info.cuda_available && (
+              <span className="d shrink-0" title={EN.settings.cpuBanner}>
+                {EN.settings.cpuBadge}
+              </span>
             )}
-
-            <SettingsModal
-              open={settingsOpen}
-              settings={settings}
-              info={info}
-              appVersion={startup.appVersion}
-              updateStatus={updateStatus}
-              onClose={() => setSettingsOpen(false)}
-              onSettingsSaved={(next) => setSettings(next)}
+            {updateStatus.state === "downloaded" && (
+              <button
+                type="button"
+                className="link shrink-0 text-sm"
+                title={EN.updateBanner.ready}
+                onClick={() => window.bsm.installUpdate()}
+              >
+                {EN.updateBanner.action}
+              </button>
+            )}
+            <SettingsButton
+              updateState={updateStatus.state}
+              current={tab === "settings"}
+              onClick={() => setTab("settings")}
             />
-          </motion.div>
+          </div>
+        </header>
+
+        <Wizard
+          hidden={tab !== "create"}
+          regenerateTarget={regenerateTarget}
+          regenerateCover={regenerateTarget ? libraryCovers[regenerateTarget.id] : null}
+          environments={info?.environments}
+          palettes={info?.palettes}
+          onClearRegenerate={() => setRegenerateTarget(null)}
+          onGoToQueue={() => setTab("queue")}
+        />
+
+        {tab === "queue" && (
+          <QueuePanel
+            items={queue.items}
+            entries={libraryEntries}
+            palettes={info?.palettes}
+            onCancel={(id) => {
+              void queue.actions.cancel(id);
+            }}
+            onRetry={(id) => {
+              void queue.actions.retry(id);
+            }}
+            onMove={(id, dir) => {
+              void queue.actions.move(id, dir);
+            }}
+            onClearFinished={() => {
+              void queue.actions.clearFinished();
+            }}
+            onPreview={(folder) => setPreviewFolder(folder)}
+            onRegenerate={regenerate}
+            onGoToCreate={() => setTab("create")}
+          />
         )}
-      </AnimatePresence>
-    </div>
+
+        {tab === "library" && (
+          <LibraryView
+            palettes={info?.palettes}
+            initialEntries={libraryEntries}
+            initialCovers={libraryCovers}
+            initialLoaded={libraryLoaded}
+            onEntriesChanged={(next) => {
+              setLibraryEntries(next);
+              setLibraryLoaded(true);
+            }}
+            onCoversChanged={(next) => {
+              setLibraryCovers(next);
+            }}
+            onPreview={(folder) => setPreviewFolder(folder)}
+            onRegenerate={regenerate}
+            onGoToCreate={() => setTab("create")}
+          />
+        )}
+
+        {tab === "settings" && (
+          <SettingsView
+            settings={settings}
+            info={info}
+            appVersion={startup.appVersion}
+            updateStatus={updateStatus}
+            onSettingsSaved={(next) => setSettings(next)}
+          />
+        )}
+
+        {libraryNoticeTitle && (
+          <Toast
+            text={EN.queue.addedNotice(libraryNoticeTitle)}
+            onViewQueue={() => {
+              dismissLibraryNotice();
+              setTab("queue");
+            }}
+            onDismiss={dismissLibraryNotice}
+          />
+        )}
+        {libraryNoticeError && (
+          <Toast alert text={libraryNoticeError} onDismiss={dismissLibraryNotice} />
+        )}
+      </div>
+
+      {previewFolder && (
+        <div className="text-base">
+          <MapViewer
+            folder={previewFolder}
+            onClose={() => setPreviewFolder(null)}
+            onSwitchFolder={(nextFolder) => setPreviewFolder(nextFolder)}
+          />
+        </div>
+      )}
+    </>
   );
 }
 
