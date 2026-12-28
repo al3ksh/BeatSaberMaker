@@ -1623,14 +1623,16 @@ rl.on("line", (line) => {
     const renameStartedP = new Promise<void>((r) => {
       renameStarted = r;
     });
+    // One gate for every write: the one of the finished map may still be under way here.
     let releaseRename!: () => void;
+    const released = new Promise<void>((r) => {
+      releaseRename = r;
+    });
     const origRename = fs.rename.bind(fs);
     const renameSpy = vi.spyOn(fs, "rename").mockImplementation(async (oldPath, newPath) => {
       if (String(newPath) === h.queueFilePath) {
         renameStarted();
-        await new Promise<void>((r) => {
-          releaseRename = r;
-        });
+        await released;
       }
       return origRename(oldPath, newPath);
     });
