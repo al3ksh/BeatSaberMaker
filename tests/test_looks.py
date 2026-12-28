@@ -77,3 +77,30 @@ def test_song_key_follows_the_file_content(tmp_path):
     b.write_bytes(b"x" * 3_000_000)
     c.write_bytes(b"x" * 2_999_999 + b"y")
     assert song_key(a) == song_key(b) != song_key(c)
+
+
+def test_custom_colors_make_a_whole_palette():
+    _, pal = resolve_look("", "NiceEnvironment", " Custom-C81E5A-2090E0 ")
+    assert pal.id == "custom-c81e5a-2090e0"
+    assert pal.left == pytest.approx((200 / 255, 30 / 255, 90 / 255))
+    assert pal.right == pytest.approx((32 / 255, 144 / 255, 224 / 255))
+    # lights and walls are bright and stay on the side of their hand
+    for near, far, lit in ((pal.left, pal.right, pal.env_left), (pal.right, pal.left, pal.env_right)):
+        assert max(lit) == 1.0
+        assert color_distance(near, lit) < color_distance(far, lit)
+    assert max(pal.wall) > 0.8
+
+
+def test_custom_white_and_black_stay_playable():
+    _, pal = resolve_look("", "NiceEnvironment", "custom-ffffff-000000")
+    assert max(pal.left) < 0.9  # the arrow is white
+    assert min(pal.right) >= 0.10  # a bomb is darker
+    for lit in (pal.env_left, pal.env_right, pal.boost_left, pal.boost_right, pal.wall):
+        assert max(lit) > 0.6
+    assert color_distance(pal.env_left, pal.env_right) > 30
+
+
+@pytest.mark.parametrize("name", ["custom", "custom-fff-000", "custom-ffffff", "custom-gggggg-000000"])
+def test_bad_custom_colors(name):
+    with pytest.raises(ValueError):
+        resolve_look("", "NiceEnvironment", name)

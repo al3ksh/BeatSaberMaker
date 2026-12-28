@@ -14,12 +14,13 @@ import {
 import { useEffect, useRef, useState } from "react";
 import type React from "react";
 import { ENVIRONMENT_LABELS_EN, EN, environmentLabel } from "../../i18n/en";
-import { colorOptions } from "../../lib/mapColors";
+import { type HandColors, customColors, parseCustom, tooAlike } from "../../lib/coverColors";
+import { OWN_COLORS, colorOptions } from "../../lib/mapColors";
 import { DEFAULT_LEVELS, PACK_DEFAULT_CONFIG } from "../../lib/mapConfig";
 import { POP, calm, move } from "../../lib/motion";
 import type { ColorPalette, MapGenerationConfig } from "../../types";
 import { NoteIcon, WallIcon } from "../icons";
-import { formatDuration, mapColors, titleSize } from "../layout";
+import { DEFAULT_COLORS, formatDuration, mapColors, titleSize } from "../layout";
 import { Select } from "../ui/primitives";
 import { ALL_RANKS, LevelTiles } from "./LevelTiles";
 import type { SongDraft } from "./StepSong";
@@ -36,6 +37,8 @@ export interface StepMapProps {
   /** The environments the engine offers. */
   environments?: string[];
   palettes?: ColorPalette[];
+  /** What Auto means for this song. */
+  fromCover?: HandColors | null;
   song: SongDraft;
   /** Maps in the queue before this one. */
   queued?: number;
@@ -137,6 +140,7 @@ export function StepMap({
   isSubmitting = false,
   environments = [],
   palettes,
+  fromCover,
   song,
   queued = 0,
   waitsFor,
@@ -150,7 +154,16 @@ export function StepMap({
   const advanced = useRef<HTMLDivElement>(null);
   const single = config.nps !== null;
   const selected = single ? [] : (config.levels ?? DEFAULT_LEVELS);
-  const colors = mapColors(null, config.colors, palettes);
+  const auto = (config.colors ?? "auto") === "auto";
+  const colors = mapColors(null, auto && fromCover ? customColors(fromCover) : config.colors, palettes);
+  const own = parseCustom(config.colors);
+  const setOwn = (next: HandColors) => onChange({ ...config, colors: customColors(next) });
+
+  /** Your own colours start from the ones the map would have had. */
+  function pickOwn() {
+    const chosen = palettes?.find((p) => p.id === config.colors);
+    setOwn((auto && fromCover) || (chosen && { left: chosen.left, right: chosen.right }) || DEFAULT_COLORS);
+  }
 
   useEffect(() => {
     if (!showAdvanced) return;
@@ -260,8 +273,11 @@ export function StepMap({
           caption
           ariaLabel={M.colorsLabel}
           value={config.colors ?? "auto"}
-          options={colorOptions(palettes, config.colors)}
-          onChange={(next) => onChange({ ...config, colors: next })}
+          options={[
+            ...colorOptions(palettes, config.colors, fromCover),
+            ...(own ? [] : [{ value: OWN_COLORS, label: M.colorsPick }]),
+          ]}
+          onChange={(next) => (next === OWN_COLORS ? pickOwn() : onChange({ ...config, colors: next }))}
         />
         <Dial
           icon={<WallIcon />}
@@ -292,6 +308,21 @@ export function StepMap({
           </span>
         </button>
       </div>
+      {own && (
+        <div className="hands">
+          {(["left", "right"] as const).map((hand) => (
+            <label key={hand}>
+              <input
+                type="color"
+                value={own[hand]}
+                onChange={(e) => setOwn({ ...own, [hand]: e.target.value })}
+              />
+              {hand === "left" ? M.colorLeft : M.colorRight}
+            </label>
+          ))}
+          {tooAlike(own) && <p role="status">{M.colorsAlike}</p>}
+        </div>
+      )}
       {config.wallArt && <p className="hint" role="status">{M.wallArtHint}</p>}
 
       {error && <p className="error" role="alert">{error}</p>}

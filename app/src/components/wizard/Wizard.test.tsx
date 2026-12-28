@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as cover from "../../lib/coverColors";
 import { ERRORS_EN } from "../../i18n/en";
 import type { LibraryEntry, QueueItem } from "../../types";
 import { Wizard } from "./Wizard";
@@ -78,6 +79,31 @@ function makeLibraryEntry(): LibraryEntry {
 }
 
 describe("Wizard", () => {
+  it("sends the cover's colors on Auto and leaves Auto alone when the cover cannot be read", async () => {
+    const read = vi.spyOn(cover, "coverColors");
+    for (const [found, sent] of [
+      [{ left: "#e07020", right: "#2040d0" }, "custom-e07020-2040d0"],
+      [null, "auto"],
+    ] as const) {
+      read.mockResolvedValue(found);
+      const enqueueGeneration = vi.fn(async (_: { config: { colors?: string } }) => makeQueuedItem("X"));
+      (window as unknown as { bsm: unknown }).bsm = { enqueueGeneration };
+      const entry = makeLibraryEntry();
+      const { unmount } = render(
+        <Wizard
+          regenerateTarget={{ ...entry, config: { ...entry.config, colors: "auto" } }}
+          onClearRegenerate={vi.fn()}
+          onGoToQueue={vi.fn()}
+        />,
+      );
+      fireEvent.click(await screen.findByRole("button", { name: /queue regeneration/i }));
+      await waitFor(() => expect(enqueueGeneration).toHaveBeenCalledTimes(1));
+      expect(enqueueGeneration.mock.calls[0][0].config.colors).toBe(sent);
+      unmount();
+    }
+    read.mockRestore();
+  });
+
   it("enqueues the picked song, gets ready for the next one, and clears the regenerate target", async () => {
     const enqueueGeneration = vi.fn(async () => makeQueuedItem("GHOST"));
     const searchYouTube = vi.fn(async () => [

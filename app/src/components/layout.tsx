@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type React from "react";
 import { blockCover } from "../lib/blockCover";
+import { parseCustom } from "../lib/coverColors";
 import { calm, fitCanvas } from "../lib/motion";
 import type { ColorPalette, MapDensity, MapSample } from "../types";
 
@@ -36,7 +37,8 @@ export function mapColors(
   paletteId?: string,
   palettes?: ColorPalette[],
 ): SaberColors {
-  const own = density?.colors ?? palettes?.find((p) => p.id === paletteId) ?? DEFAULT_COLORS;
+  const own =
+    density?.colors ?? parseCustom(paletteId) ?? palettes?.find((p) => p.id === paletteId) ?? DEFAULT_COLORS;
   return { left: lighten(own.left), right: lighten(own.right) };
 }
 

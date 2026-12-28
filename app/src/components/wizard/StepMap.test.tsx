@@ -57,13 +57,13 @@ describe("StepMap", () => {
       />,
     );
     fireEvent.click(screen.getByRole("combobox", { name: "Colors" }));
-    expect(screen.getAllByRole("option")).toHaveLength(3);
+    expect(screen.getAllByRole("option")).toHaveLength(4);
     expect(screen.getAllByTestId("swatch")).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "White and black" }));
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ colors: "mono" }));
   });
 
-  it("offers only Auto and Game default without engine palettes or saved colors", () => {
+  it("offers only Auto, Game default and your own without engine palettes or saved colors", () => {
     const { colors: _colors, ...saved } = PACK_DEFAULT_CONFIG;
     render(
       <StepMap
@@ -80,7 +80,46 @@ describe("StepMap", () => {
     expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
       "Auto, varies by song",
       "Game default (red / blue)",
+      "Choose your own...",
     ]);
+  });
+
+  it("shows the cover's colors on Auto and starts your own from them", () => {
+    const onChange = vi.fn();
+    const at = (colors: string) => (
+      <StepMap
+        config={{ ...PACK_DEFAULT_CONFIG, colors }}
+        fromCover={{ left: "#e07020", right: "#2040d0" }}
+        isRegenerate={false}
+        onChange={onChange}
+        {...PROPS}
+        onGenerate={vi.fn()}
+      />
+    );
+    const { rerender } = render(at("auto"));
+    const select = screen.getByRole("combobox", { name: "Colors" });
+    expect(screen.getAllByTestId("swatch").map((n) => n.style.background)).toEqual([
+      "rgb(224, 112, 32)",
+      "rgb(32, 64, 208)",
+    ]);
+    expect(screen.queryByLabelText("Left hand")).toBeNull();
+    fireEvent.click(select);
+    expect(screen.getByRole("option", { name: "From the cover" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Choose your own..." }));
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ colors: "custom-e07020-2040d0" }),
+    );
+
+    rerender(at("custom-e07020-2040d0"));
+    expect(screen.getByLabelText("Left hand")).toHaveValue("#e07020");
+    expect(screen.queryByText(/hard to tell apart/i)).toBeNull();
+    fireEvent.change(screen.getByLabelText("Right hand"), { target: { value: "#ffffff" } });
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ colors: "custom-e07020-ffffff" }),
+    );
+
+    rerender(at("custom-e07020-e08020"));
+    expect(screen.getByText(/hard to tell apart/i)).toBeVisible();
   });
 
   it("offers the engine's environments, naming unknown ones after their key", () => {

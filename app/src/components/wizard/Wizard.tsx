@@ -8,6 +8,7 @@ import {
   extractErrorCode,
   formatErrorEn,
 } from "../../i18n/en";
+import { type HandColors, coverColors, customColors } from "../../lib/coverColors";
 import { EXAMPLE_TRACK } from "../../lib/exampleTrack";
 import { PACK_DEFAULT_CONFIG, finalizeConfig } from "../../lib/mapConfig";
 import { CUT, calm } from "../../lib/motion";
@@ -146,12 +147,26 @@ export function Wizard({
   }, [regenerateTarget]);
 
   const picked = Boolean(song.sourcePathOrUrl);
+
+  const [fromCover, setFromCover] = useState<HandColors | null>(null);
+  useEffect(() => {
+    let active = true;
+    setFromCover(null);
+    void coverColors(song.thumbnailUrl).then((found) => active && setFromCover(found));
+    return () => {
+      active = false;
+    };
+  }, [song.thumbnailUrl]);
   const latest = library?.[0];
   const density = useDensity(picked ? null : latest?.folder);
 
   let backdrop: BackdropState = {};
   if (picked) {
-    backdrop = { cover: song.thumbnailUrl, colors: mapColors(null, config.colors, palettes) };
+    const auto = fromCover && (config.colors ?? "auto") === "auto";
+    backdrop = {
+      cover: song.thumbnailUrl,
+      colors: mapColors(null, auto ? customColors(fromCover) : config.colors, palettes),
+    };
   } else if (latest && density?.sample) {
     backdrop = {
       cover: covers?.[latest.id],
@@ -195,6 +210,10 @@ export function Wizard({
     const left = new Promise((resolve) => setTimeout(resolve, calm() ? 0 : LEAVE_MS));
 
     try {
+      if ((sent.colors ?? "auto") === "auto") {
+        const found = await coverColors(song.thumbnailUrl);
+        if (found) sent.colors = customColors(found);
+      }
       await window.bsm.enqueueGeneration({
         sourceType: song.sourceType,
         sourcePathOrUrl: song.sourcePathOrUrl,
@@ -253,6 +272,7 @@ export function Wizard({
             config={config}
             environments={environments}
             palettes={palettes}
+            fromCover={fromCover}
             song={song}
             queued={queued}
             waitsFor={setup && EN.setup[setup.step === "engine" ? "startsWhenReady" : "startsWithFolder"]}

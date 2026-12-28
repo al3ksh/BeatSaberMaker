@@ -1,7 +1,9 @@
 """The look of a map: saber, light and wall colours plus the environment, picked per song."""
 from __future__ import annotations
 
+import colorsys
 import hashlib
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -83,6 +85,7 @@ PALETTES: tuple[Palette, ...] = (
             wall=(0.75, 0.15, 0.70), weight=5),
 )
 _BY_ID = {p.id: p for p in PALETTES}
+_CUSTOM = re.compile(r"custom-([0-9a-f]{6})-([0-9a-f]{6})")
 
 # Roughly how often human maps use each environment, with the default one less dominant.
 ENVIRONMENT_WEIGHTS = {
@@ -139,12 +142,45 @@ def _pick(key: str, stream: str, items: Sequence, weights: Sequence[float]):
     return items[-1]
 
 
+def _playable(rgb: RGB) -> RGB:
+    """A note must not hide its white arrow, nor look like a bomb."""
+    top = max(rgb)
+    if top < 0.12:
+        return 0.10, 0.10, 0.12
+    if min(rgb) > 0.84:
+        return 0.82, 0.82, 0.84
+    return rgb
+
+
+def custom_palette(name: str) -> Palette:
+    """The palette of 'custom-rrggbb-rrggbb' (left and right hand): lights and walls take after the notes."""
+    left, right = (_playable(tuple(int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)))
+                   for h in _CUSTOM.fullmatch(name).groups())
+
+    def light(rgb: RGB, turn: float) -> tuple[RGB, RGB]:
+        hue, sat, val = colorsys.rgb_to_hsv(*rgb)
+        if sat * val < 0.15:  # white, grey or black: a pale light, as a dark one would be none
+            return ((0.80, 0.88, 1.00), (1.00, 1.00, 1.00))
+        return (colorsys.hsv_to_rgb(hue, max(sat, 0.75), 1.0),
+                colorsys.hsv_to_rgb((hue + turn) % 1.0, max(min(sat, 0.8), 0.6), 1.0))
+
+    (env_left, boost_left), (env_right, boost_right) = light(left, 0.09), light(right, -0.09)
+    if env_left == env_right:  # two hands without a colour
+        model = _BY_ID["white-black"]
+        env_left, env_right, boost_left, boost_right = (
+            model.env_left, model.env_right, model.boost_left, model.boost_right)
+    strong = max((env_left, env_right), key=lambda c: max(c) - min(c))
+    return Palette(name, "Custom", left, right, env_left, env_right, boost_left, boost_right,
+                   wall=tuple(0.9 * c for c in strong), weight=0)
+
+
 def parse_colors(name: str) -> str:
-    """Canonical colour choice: 'auto', 'default' or a palette id."""
+    """Canonical colour choice: 'auto', 'default', a palette id or 'custom-rrggbb-rrggbb'."""
     key = name.strip().lower()
-    if key in ("auto", "default") or key in _BY_ID:
+    if key in ("auto", "default") or key in _BY_ID or _CUSTOM.fullmatch(key):
         return key
-    raise ValueError(f"unknown colors {name!r}; expected one of {', '.join(('auto', 'default', *_BY_ID))}")
+    raise ValueError(f"unknown colors {name!r}; expected one of "
+                     f"{', '.join(('auto', 'default', *_BY_ID, 'custom-rrggbb-rrggbb'))}")
 
 
 def resolve_look(song_key: str, environment: str, colors: str) -> tuple[str, Palette | None]:
@@ -161,4 +197,6 @@ def resolve_look(song_key: str, environment: str, colors: str) -> tuple[str, Pal
     colors = parse_colors(colors)
     if colors == "auto":
         return environment, _pick(song_key, "colors", PALETTES, [p.weight for p in PALETTES])
+    if colors.startswith("custom-"):
+        return environment, custom_palette(colors)
     return environment, _BY_ID.get(colors)
