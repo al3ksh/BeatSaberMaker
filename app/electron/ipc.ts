@@ -2,10 +2,12 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { isServableMap, type MapServer } from "./arcViewer";
 import { EngineError, EngineManager } from "./engineManager";
 import type { EnginePackInstaller } from "./enginePack";
 import type { LibraryStore } from "./library";
 import type { AppLogger } from "./logger";
+import { readMapDensity } from "./mapDensity";
 import { readMapFolderForViewer } from "./mapReader";
 import type { QueueManager } from "./queue";
 import type { SettingsStore } from "./store";
@@ -94,6 +96,7 @@ export interface IpcDeps {
   settingsStore: SettingsStore;
   libraryStore: LibraryStore;
   queueManager: QueueManager;
+  mapServer: MapServer;
   logger: AppLogger;
   getWindow: () => BrowserWindow | null;
   checkForUpdates?: () => Promise<void>;
@@ -110,6 +113,7 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     settingsStore,
     libraryStore,
     queueManager,
+    mapServer,
     logger,
     getWindow,
   } = deps;
@@ -467,6 +471,29 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     } catch (err) {
       logger.warn(`readMapForViewer failed: ${err instanceof Error ? err.message : String(err)}`);
       throw new Error("BSM_CODE:not_found");
+    }
+  });
+
+  ipcMain.handle("bsm:readMapDensity", async (_ev, folder: string) => {
+    try {
+      return await readMapDensity(folder);
+    } catch (err) {
+      logger.warn(`readMapDensity failed: ${err instanceof Error ? err.message : String(err)}`);
+      throw new Error("BSM_CODE:not_found");
+    }
+  });
+
+  ipcMain.handle("bsm:openInArcViewer", async (_ev, folder: string): Promise<void> => {
+    const settings = await settingsStore.load();
+    const known = (await libraryStore.list()).map((entry) => entry.folder);
+    if (!(await isServableMap(folder, settings.customLevels, known))) {
+      logger.warn("openInArcViewer refused a folder outside CustomLevels and the library");
+      throw new Error("BSM_CODE:not_found");
+    }
+    try {
+      await mapServer.open(path.resolve(folder));
+    } catch (err) {
+      wrapIpcError(err, logger);
     }
   });
 }

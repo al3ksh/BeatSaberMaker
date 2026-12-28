@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { app, BrowserWindow, Menu, nativeTheme, shell } from "electron";
+import { MapServer } from "./arcViewer";
 import { createDefaultResolveLaunch, EngineManager } from "./engineManager";
 import { defaultManifestUrl, EnginePackInstaller, readEngineVersionInfo } from "./enginePack";
 import { registerIpcHandlers } from "./ipc";
@@ -28,6 +29,7 @@ if (!gotLock) {
 let mainWindow: BrowserWindow | null = null;
 let engineManager: EngineManager | null = null;
 let queueManager: QueueManager | null = null;
+let mapServer: MapServer | null = null;
 
 function sendToWindow(channel: string, payload: unknown): void {
   try {
@@ -142,6 +144,12 @@ if (gotLock) {
       },
     });
 
+    const engine = engineManager;
+    mapServer = new MapServer({
+      exportZip: (folder, outZip) => engine.request("export_zip", { folder, out_zip: outZip }),
+      openExternal: (url) => shell.openExternal(url),
+    });
+
     const updater = setupUpdater(() => mainWindow, logger);
 
     registerIpcHandlers({
@@ -155,6 +163,7 @@ if (gotLock) {
       settingsStore,
       libraryStore,
       queueManager,
+      mapServer,
       logger,
       getWindow: () => mainWindow,
       checkForUpdates: updater.checkForUpdates,
@@ -185,11 +194,14 @@ if (gotLock) {
       } catch {
         // Best-effort queue flush on quit.
       }
+      // Closed before the engine stops; awaited after, as a zip may still be in the making.
+      const mapServerClosed = mapServer?.close();
       try {
         await engineManager?.stop();
       } catch {
         // Best-effort engine stop on quit.
       }
+      await mapServerClosed;
     })().finally(() => {
       app.quit();
     });
