@@ -58,6 +58,15 @@ describe("viewer lights", () => {
     expect(evaluateLightsAtTime(timeline, 3.0).leftLaserPhase).toBe(0);
   });
 
+  it("does not snap the rings when zoom events come close together", () => {
+    const timeline = buildLightTimeline([
+      { beat: 1, timeS: 1.0, type: 9, value: 1, floatValue: 1 },
+      { beat: 2, timeS: 1.2, type: 9, value: 1, floatValue: 1 },
+    ]);
+    const before = evaluateLightsAtTime(timeline, 1.199).ringSpacing;
+    expect(evaluateLightsAtTime(timeline, 1.201).ringSpacing).toBeCloseTo(before, 1);
+  });
+
   it("computes ring spin/zoom and laser angle from events 8, 9, 12, 13", () => {
     const timeline = buildLightTimeline([
       { beat: 1, timeS: 1.0, type: 8, value: 1, floatValue: 1 },

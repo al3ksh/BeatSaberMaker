@@ -3,6 +3,18 @@ import { computeLocalNps, parseDifficultyData, queryWindow } from "./parser";
 import { buildTempoMap } from "./timing";
 
 describe("viewer parser", () => {
+  it("applies v2 tempo change events", () => {
+    const parsed = parseDifficultyData(
+      {
+        _notes: [{ _time: 8, _type: 0, _lineIndex: 0, _lineLayer: 0, _cutDirection: 1 }],
+        _events: [{ _time: 4, _type: 100, _value: 0, _floatValue: 240 }],
+      },
+      buildTempoMap(120),
+    );
+    expect(parsed.notes[0].timeS).toBeCloseTo(3, 6);
+    expect(parsed.lightEvents).toHaveLength(0);
+  });
+
   it("parses v3 difficulty objects sorted by time and queries window efficiently", () => {
     const tempo = buildTempoMap(120, 0, []);
     const parsed = parseDifficultyData(

@@ -4,7 +4,7 @@ import {
   gridX,
   gridY,
 } from "./geometry";
-import { approachZ } from "./motion";
+import { approachZ, jumpProgress, jumpY } from "./motion";
 import type { ViewerArc, ViewerChain } from "./types";
 
 export interface Vec3 {
@@ -41,14 +41,15 @@ export function computeArcControlPoints(
   njs: number,
   halfJumpS = Infinity,
 ): ArcControlPoints {
+  // the ends ride up with their notes' jumps
   const p0: Vec3 = {
     x: gridX(arc.x),
-    y: gridY(arc.y),
+    y: jumpY(gridY(arc.y), jumpProgress(arc.timeS - currentTimeS, halfJumpS)),
     z: approachZ(arc.timeS - currentTimeS, halfJumpS, njs),
   };
   const p3: Vec3 = {
     x: gridX(arc.tx),
-    y: gridY(arc.ty),
+    y: jumpY(gridY(arc.ty), jumpProgress(arc.tailTimeS - currentTimeS, halfJumpS)),
     z: approachZ(arc.tailTimeS - currentTimeS, halfJumpS, njs),
   };
 

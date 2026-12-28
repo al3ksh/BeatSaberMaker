@@ -195,11 +195,12 @@ export function buildLightTimeline(events: readonly ViewerLightEvent[]): LightTi
     } else if (ev.type === 5) {
       boosts.push(ev);
     } else if (ev.type === 8) {
-      const prev = currentRot;
+      // start from wherever the last move has got to, so quick repeats do not snap
+      const prev = evalRingValue(ringSpins, ev.timeS, 0);
       currentRot += Math.PI / 6;
       ringSpins.push({ timeS: ev.timeS, prevValue: prev, targetValue: currentRot });
     } else if (ev.type === 9) {
-      const prev = currentSpacing;
+      const prev = evalRingValue(ringZooms, ev.timeS, 6.0);
       zoomToggle = !zoomToggle;
       currentSpacing = zoomToggle ? 3.8 : 6.0;
       ringZooms.push({ timeS: ev.timeS, prevValue: prev, targetValue: currentSpacing });
