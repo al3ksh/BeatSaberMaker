@@ -899,7 +899,7 @@ export function MapViewer({ folder, onClose, onSwitchFolder }: MapViewerProps) {
               value={muted ? 0 : musicVolumePercent}
               onInput={(e) => changeVolume(Number((e.target as HTMLInputElement).value))}
               onChange={(e) => changeVolume(Number(e.target.value))}
-              className="w-20 cursor-pointer accent-[#3f9ce2]"
+              className="w-20 cursor-pointer accent-[#f3f1f7]"
             />
             <span
               data-testid="viewer-volume-percent"
@@ -931,7 +931,7 @@ export function MapViewer({ folder, onClose, onSwitchFolder }: MapViewerProps) {
               value={hitsoundEnabled ? hitsoundVolumePercent : 0}
               onInput={(e) => changeHitsoundVolume(Number((e.target as HTMLInputElement).value))}
               onChange={(e) => changeHitsoundVolume(Number(e.target.value))}
-              className="w-20 cursor-pointer accent-[#3f9ce2]"
+              className="w-20 cursor-pointer accent-[#f3f1f7]"
             />
             <span
               data-testid="viewer-hitsound-percent"

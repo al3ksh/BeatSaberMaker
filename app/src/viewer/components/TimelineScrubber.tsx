@@ -92,7 +92,7 @@ export function TimelineScrubber({
         className="pointer-events-none absolute inset-0"
         style={{ clipPath: `inset(0 ${(1 - progressFrac) * 100}% 0 0)` }}
       >
-        {strip("#3f9ce2")}
+        {strip("#f3f1f7")}
       </div>
       <div
         style={{ left: `${progressFrac * 100}%` }}

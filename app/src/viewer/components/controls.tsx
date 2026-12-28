@@ -20,8 +20,8 @@ export function Control({ active, primary, className, ...props }: ControlProps) 
         primary
           ? "border-white bg-white text-[#1c1a22] hover:bg-[#f3f1f7]"
           : active
-            ? "border-[#3f9ce2] bg-[#34313e] text-[#f3f1f7]"
-            : "border-[#3d3a47] bg-[#25232c] text-[#aca7b9] hover:bg-[#34313e] hover:text-[#f3f1f7]",
+            ? "border-transparent bg-[#4a4658] text-[#f3f1f7]"
+            : "border-transparent bg-transparent text-[#aca7b9] hover:bg-[#34313e] hover:text-[#f3f1f7]",
         className,
       )}
     />
