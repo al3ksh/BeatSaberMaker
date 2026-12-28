@@ -134,7 +134,7 @@ def add_motifs(notes: Sequence[Note], mel: np.ndarray, bpm: float, offset_s: flo
         if any({x for x, _ in wall_cells(o)} & {1, 2} for o in near):
             continue
         columns = (-1, 4)
-        if (energy <= INNER_MAX_ENERGY and max(s[3] for s in steps) <= INNER_MAX_HEIGHT
+        if (energy <= INNER_MAX_ENERGY and max(s[2] + s[3] for s in steps) <= INNER_MAX_HEIGHT
                 and not any(r.time_s < end and r.tail_time_s > start for r in arcs)
                 and not any(n.x in (0, 3) and start - INNER_BEFORE_S < n.time_s
                             < end + max(WALL_BEFORE_S, 0.9 * reaction_s) for n in notes)):

@@ -5,8 +5,7 @@ import pytest
 from bsmaker.formats.layer_tokens import SUPPORTED_ENVIRONMENTS, TRAINING_ENVIRONMENTS
 from bsmaker.formats.model import LightEvent, Note
 from bsmaker.formats.writer import LevelData, _difficulty_json
-from bsmaker.grouplights import FLOOR, GROUP_ENVIRONMENTS, build_group_lights, retime
-from bsmaker.grouplights_table import TABLE
+from bsmaker.grouplights import FLOOR, GROUP_ENVIRONMENTS, TABLE, build_group_lights, retime
 from bsmaker.lights_rules import rule_lights
 
 BPM, DURATION = 128.0, 120.0
@@ -119,6 +118,42 @@ def test_retime_moves_starts_and_offsets():
     assert b["b"] == pytest.approx(2 * a["b"])
     assert b["e"][0]["l"][-1]["b"] == pytest.approx(2 * a["e"][0]["l"][-1]["b"], abs=1e-3)
     assert moved.boost[0]["b"] == 128.0
+
+
+def _tails(groups, inner):
+    """(group, axis) -> (start, last event with its wave) of its boxes in order."""
+    out: dict = {}
+    for g in groups:
+        for box in g["e"]:
+            out.setdefault((g["g"], box.get("a")), []).append((g["b"], g["b"] + box[inner][-1]["b"] + box["w"]))
+    return out
+
+
+@pytest.mark.parametrize("env", GROUP_ENVIRONMENTS)
+def test_boxes_of_a_group_do_not_run_into_each_other(env):
+    lights = build(env, level=3)
+    for moved in (lights, retime(lights, lambda b: 1.000015 * b + 0.00004)):
+        for groups, inner in ((moved.color, "e"), (moved.rotation, "l"), (moved.translation, "l")):
+            for boxes in _tails(groups, inner).values():
+                assert all(end < start for (_, end), (start, _) in zip(boxes, boxes[1:]))
+
+
+@pytest.mark.parametrize("env", GROUP_ENVIRONMENTS)
+def test_nothing_is_thrown_off_the_stage(env):
+    for group in build(env, level=3).translation:
+        assert all(abs(e["t"]) <= 30 for box in group["e"] for e in box["l"])
+    for kind in ("rotation", "translation"):
+        for *_, poses in TABLE[env][kind]:
+            assert poses and len({(p[0], p[1], p[3]) for p in poses if p[1] == 0}) == sum(p[1] == 0 for p in poses)
+
+
+def test_off_events_do_not_thin_out_the_lit_ones():
+    on = [LightEvent(t / 2, t / 2 * BPM / 60, 0, 1, 1.0) for t in range(2, 200, 2)]
+    off = [LightEvent(e.time_s + 0.25, e.beat + 0.25 * BPM / 60, 0, 0, 1.0) for e in on]
+
+    def lit(events):
+        return sum(g["e"][0]["e"][0]["s"] > FLOOR for g in build("HipHopEnvironment", 1, events=events).color)
+    assert lit(on + off) == lit(on)
 
 
 def test_written_difficulty():

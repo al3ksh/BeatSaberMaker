@@ -120,3 +120,8 @@ def test_many_learned_walls_are_thinned_but_shows_keep_theirs():
     walls, count = run(song(), nps=6.0, level=2, obstacles=side, shows=[show])
     assert count > 0 and len(walls) <= 85 < len(side)
     assert {o for o in side if 50.0 <= o.time_s <= 60.0} <= set(walls)
+
+
+def test_no_floating_walls_over_the_outer_columns():
+    inner = [w for seed in range(6) for w in run(song(), nps=2.5, seed=seed)[0] if w.x in (0, 3)]
+    assert inner and all(w.y + w.h <= 2 for w in inner)

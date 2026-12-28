@@ -6,6 +6,7 @@ between poses human maps use, on the bar grid. Times in the result are beats.
 """
 from __future__ import annotations
 
+import bisect
 import math
 import random
 import statistics
@@ -14,8 +15,28 @@ from dataclasses import dataclass
 
 from bsmaker.audio.beats import felt_beat_s
 from bsmaker.formats.model import LightEvent, Note
-from bsmaker.grouplights_table import TABLE
+from bsmaker.grouplights_table import TABLE as _HUMAN_TABLE
 
+# some maps hide a light by moving it far away; as one of our poses it would only go missing
+_MAX_DISTANCE = 30
+
+
+def _usable(table: dict) -> dict:
+    """The environment's table without lights thrown off the stage and poses listed twice."""
+    def clean(rows: tuple, limit: float) -> tuple:
+        out = []
+        for g, twin, axis, poses in rows:
+            kept = {(value, spread, spread_type if spread else 1, flip): None
+                    for value, spread, spread_type, flip in poses if abs(value) <= limit}
+            if kept:
+                out.append((g, twin, axis, tuple(kept)))
+        return tuple(out)
+
+    return {**table, "rotation": clean(table["rotation"], math.inf),
+            "translation": clean(table["translation"], _MAX_DISTANCE)}
+
+
+TABLE = {env: _usable(table) for env, table in _HUMAN_TABLE.items()}
 GROUP_ENVIRONMENTS = tuple(TABLE)
 
 # brightness the two busiest colour groups never drop below, so the stage is never black
@@ -29,6 +50,7 @@ _SHARE = {1: 0.4, 2: 0.7, 3: 1.0}       # of the box groups per minute human map
 _SPACING = {1: 1.0, 2: 0.5, 3: 0.25}    # least beats between two colour events of a group
 _PERIOD_BARS = {1: 4, 2: 2, 3: 2}       # bars per movement, halved in loud bars
 _N_POSES = {1: 3, 2: 4, 3: 6}
+_GAP = 0.01                             # beats left free between two boxes of a group
 
 
 @dataclass(frozen=True)
@@ -95,7 +117,7 @@ def _colour_groups(events: Sequence[LightEvent], table: dict, beat: Callable[[fl
     roles = _roles(units)
     bright = {g: s for g, _, s in table["color"]}
     floor = {g: FLOOR for unit in units[:2] for g in unit}
-    lit = [e for e in events if e.type in roles and 0 <= beat(e.time_s) <= end]
+    lit = [e for e in events if e.type in roles and 0 <= beat(e.time_s) < end - _GAP]
 
     # a channel the song never uses would leave its groups dark: they join the busiest one
     used = [e.type for e in lit if e.value]
@@ -107,8 +129,10 @@ def _colour_groups(events: Sequence[LightEvent], table: dict, beat: Callable[[fl
 
     # thin out: with many groups per role, each one takes every stride-th event of its channel
     budget = table["rate"][0] * _SHARE[level] * minutes
-    wanted = sum(len(roles[e.type]) for e in lit)
+    wanted = sum(len(roles[e.type]) for e in lit if e.value)
     stride = max(1, math.ceil(wanted / budget)) if budget > 0 else 1
+    # a channel with few events still reaches each of its groups
+    strides = {t: min(stride, max(1, used.count(t))) for t in roles}
 
     timeline: dict[int, list[tuple[float, int, int, int]]] = {}  # group -> (beat, kind, colour, type)
     counts: dict[int, int] = {}
@@ -126,7 +150,7 @@ def _colour_groups(events: Sequence[LightEvent], table: dict, beat: Callable[[fl
                 if g not in on:
                     continue
                 kind, c = 0, last_colour[g]
-            elif (i - n) % stride:
+            elif (i - n) % strides[ev.type]:
                 continue
             else:
                 kind, c = (ev.value - 1) % 4 + 1, _colour(ev.value)  # 1 on, 2 flash, 3 fade, 4 transition
@@ -135,7 +159,7 @@ def _colour_groups(events: Sequence[LightEvent], table: dict, beat: Callable[[fl
                 continue
             line.append((b, kind, c, ev.type))
             last_colour[g] = c
-            on.add(g) if kind else on.discard(g)
+            on.discard(g) if kind in (0, 3) else on.add(g)  # a fade goes out by itself
 
     out = []
     for g, line in timeline.items():
@@ -143,21 +167,20 @@ def _colour_groups(events: Sequence[LightEvent], table: dict, beat: Callable[[fl
         full = bright[g]
         for i, (b, kind, c, typ) in enumerate(line):
             gap = (line[i + 1][0] if i + 1 < len(line) else end) - b
-            room = max(end - b, 0.0)
-            tail = min(0.9 * gap, 1.5 * felt, room)
+            waves = (_BACK, _RING, _LEFT, _RIGHT) if level == 3 else (_BACK, _RING)
+            wave = level > 1 and kind in (1, 2, 3) and typ in waves and gap >= felt
+            spread = round(min(felt, 0.4 * gap), 4) if wave else 0.0
+            # the last light of the wave is done before the group's next event
+            tail = min(0.9 * gap - spread, 1.5 * felt)
             if kind <= 0:  # the floor's start, or off
                 inner = [_colour_event(0, c, low, _INSTANT)]
             elif kind == 2:  # flash
                 inner = [_colour_event(0, c, 1.25 * full, _INSTANT),
-                         _colour_event(min(0.5 * felt, 0.8 * gap, room), c, full, _LINEAR)]
+                         _colour_event(min(0.5 * felt, 0.8 * tail), c, full, _LINEAR)]
             elif kind == 3:  # fade
                 inner = [_colour_event(0, c, full, _INSTANT), _colour_event(tail, c, low, _LINEAR)]
             else:
                 inner = [_colour_event(0, c, full, _INSTANT if kind == 1 else _LINEAR)]
-            spread = 0.0
-            waves = (_BACK, _RING, _LEFT, _RIGHT) if level == 3 else (_BACK, _RING)
-            if level > 1 and kind in (1, 2, 3) and typ in waves and gap >= felt:
-                spread = round(max(0.0, min(felt, 0.5 * gap, room - inner[-1]["b"])), 4)
             reverse = int(math.floor((b - grid) / (4 * felt)) % 2) if spread else 0
             out.append({"b": round(b, 4), "g": g, "e": [{
                 "f": _filter(reverse), "w": spread, "d": 1, "r": 0, "t": 1, "b": 0, "i": 0, "e": inner}]})
@@ -168,14 +191,15 @@ def _bar_loudness(notes: Sequence[Note], starts: list[float], bar: float,
                   beat: Callable[[float], float]) -> list[int]:
     """Per bar: -1 without notes, 1 clearly busier than usual, else 0."""
     times = sorted(beat(n.time_s) for n in notes)
-    counts = [sum(1 for t in times if s <= t < s + bar) for s in starts]
+    counts = [bisect.bisect_left(times, s + bar) - bisect.bisect_left(times, s) for s in starts]
     usual = statistics.median([c for c in counts if c] or [0])
     return [-1 if c == 0 else 1 if c > 1.25 * usual else 0 for c in counts]
 
 
-def _motion_box(axis: int, pose: tuple, events: list[dict]) -> dict:
+def _motion_box(axis: int, pose: tuple, events: list[dict], opening: bool = False) -> dict:
+    """The spread skips the first event, which holds the last pose, except in the opening box."""
     _, spread, spread_type, flip = pose
-    return {"f": _filter(), "w": 0, "d": 1, "s": spread, "t": spread_type, "b": 0, "a": axis,
+    return {"f": _filter(), "w": 0, "d": 1, "s": spread, "t": spread_type, "b": int(opening), "a": axis,
             "r": flip, "i": 0, "l": events}
 
 
@@ -233,7 +257,7 @@ def _motion_groups(kind: str, table: dict, events: Sequence[LightEvent], notes: 
 
     out = []
     for g, axes in sorted(poses.items()):
-        first = [_motion_box(axis, known[0], [_motion_event(kind, 0, known[0][0], False)])
+        first = [_motion_box(axis, known[0], [_motion_event(kind, 0, known[0][0], False)], True)
                  for axis, known in sorted(axes.items())]
         out.append({"b": 0.0, "g": g, "e": first})
 
@@ -244,8 +268,8 @@ def _motion_groups(kind: str, table: dict, events: Sequence[LightEvent], notes: 
         for n, i in enumerate(moves):
             start = starts[i]
             stop = starts[moves[n + 1]] if n + 1 < len(moves) else end
-            length = round(min(stop - start, 2 * bar, end - start), 4)
-            if length <= 0:
+            length = round(min(stop - start - _GAP, 2 * bar, end - start), 4)
+            if length <= 0 or start <= 0:  # the opening pose holds the first beat
                 continue
             # home every fourth move, when the song is quiet and at the end
             home = n % 4 == 3 or loud[i] == -1 or n == len(moves) - 1
@@ -262,13 +286,8 @@ def _motion_groups(kind: str, table: dict, events: Sequence[LightEvent], notes: 
                             _motion_event(kind, 0, current[g][a][0], True),
                             _motion_event(kind, length, target[0], False)]))
                         current[g][a] = target
-                if boxes and start > 0:
+                if boxes:
                     out.append({"b": round(start, 4), "g": g, "e": boxes})
-                elif boxes:  # a move from the very first beat joins the starting pose
-                    opening = next(o for o in out if o["b"] == 0 and o["g"] == g)
-                    for box in boxes:
-                        same = next(x for x in opening["e"] if x["a"] == box["a"])
-                        same["l"].append(box["l"][-1])
     return sorted(out, key=lambda o: (o["b"], o["g"]))
 
 
@@ -303,7 +322,7 @@ def retime(lights: GroupLights, move: Callable[[float], float]) -> GroupLights:
     """The same lights with every beat passed through `move` (for songs with a moving tempo)."""
     def group(g: dict) -> dict:
         start = g["b"]
-        new = move(start)
+        new = round(move(start), 4)
 
         def rel(offset: float) -> float:
             return round(move(start + offset) - new, 4) if offset else 0
@@ -312,7 +331,7 @@ def retime(lights: GroupLights, move: Callable[[float], float]) -> GroupLights:
         for box in g["e"]:
             key = "e" if "e" in box else "l"
             boxes.append({**box, "w": rel(box["w"]), key: [{**e, "b": rel(e["b"])} for e in box[key]]})
-        return {"b": round(new, 4), "g": g["g"], "e": boxes}
+        return {"b": new, "g": g["g"], "e": boxes}
 
     return GroupLights(
         [group(g) for g in lights.color], [group(g) for g in lights.rotation],
