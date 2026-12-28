@@ -9,10 +9,16 @@ from bsmaker.formats.model import Obstacle
 LIGHT_CHANNELS = 9
 LIGHT_VOCAB = 18
 WALL_VOCAB = 24
-SUPPORTED_ENVIRONMENTS = (
+# the light models learn from these only: changing the list changes the training data
+TRAINING_ENVIRONMENTS = (
     "DefaultEnvironment", "BigMirrorEnvironment", "NiceEnvironment", "TriangleEnvironment",
     "PanicEnvironment", "OriginsEnvironment", "DragonsEnvironment", "TimbalandEnvironment",
     "BTSEnvironment", "KaleidoscopeEnvironment")
+# offered when generating: these light up from the same basic events
+SUPPORTED_ENVIRONMENTS = TRAINING_ENVIRONMENTS + (
+    "FitBeatEnvironment", "BillieEnvironment", "GagaEnvironment", "LinkinParkEnvironment",
+    "GreenDayEnvironment", "KDAEnvironment", "MonstercatEnvironment", "SkrillexEnvironment",
+    "CrabRaveEnvironment", "HalloweenEnvironment", "RocketEnvironment", "InterscopeEnvironment")
 DURATION_BEATS = (0.125, 0.25, 0.5, 1.0, 2.0, 4.0)
 ARC_LENGTH_BEATS = (0.5, 1.0, 1.5, 2.0, 3.0, 4.0)
 

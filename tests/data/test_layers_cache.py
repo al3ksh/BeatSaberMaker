@@ -5,10 +5,11 @@ import pytest
 
 from bsmaker.data.events_cache import Entry, EventCache
 from bsmaker.data.layer_stats import compute_layer_stats, level_rate, load_layer_stats, write_layer_stats
-from bsmaker.data.layers_cache import LayerCache, build_layer_cache
+from bsmaker.data.layers_cache import LayerCache, _process, build_layer_cache
 from bsmaker.data.manifest import open_manifest, upsert_map
 from bsmaker.data.stats import NPS_BINS
 from bsmaker.formats.events import FRAMES_PER_SECOND
+from bsmaker.formats.reader import read_map
 
 N_FRAMES = int(10 * FRAMES_PER_SECOND)  # about 10 s
 
@@ -114,6 +115,13 @@ def test_lights_eligibility(built):
     assert cache.meta(0)["lights_ok"] is False   # one light event per 10 s
     assert cache.meta(2)["lights_ok"] is False
     assert len(cache.lights(0)[0]) == 1
+
+
+def test_offered_only_environment_is_not_training_data(tmp_path):
+    bm = read_map(_folder(tmp_path, "b", "BillieEnvironment", V3), layers=True)
+    args = (bm.bpm, 10.0, 0)
+    assert _process(bm.difficulties[0], "NiceEnvironment", *args)[0]["lights_ok"] is True
+    assert _process(bm.difficulties[0], "BillieEnvironment", *args)[0]["lights_ok"] is False
 
 
 def test_v3_walls(built):

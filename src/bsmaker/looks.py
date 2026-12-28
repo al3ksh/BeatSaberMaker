@@ -90,6 +90,11 @@ ENVIRONMENT_WEIGHTS = {
     "PanicEnvironment": 9, "BTSEnvironment": 8, "OriginsEnvironment": 8,
     "TriangleEnvironment": 8, "DragonsEnvironment": 7, "KaleidoscopeEnvironment": 7,
     "TimbalandEnvironment": 7,
+    "FitBeatEnvironment": 7, "BillieEnvironment": 4, "GreenDayEnvironment": 3, "KDAEnvironment": 3,
+    "InterscopeEnvironment": 2, "MonstercatEnvironment": 2, "SkrillexEnvironment": 2,
+    "RocketEnvironment": 2, "LinkinParkEnvironment": 2, "HalloweenEnvironment": 1,
+    # half of Gaga's towers are on event types we do not write
+    "GagaEnvironment": 1, "CrabRaveEnvironment": 1,
 }
 
 
