@@ -10,6 +10,7 @@ import {
   type CameraPreset,
 } from "../geometry";
 import { PlayerAvatar } from "./PlayerAvatar";
+import type { HandColors } from "../colors";
 
 const TRACK_WIDTH = LANE_WIDTH * 4 + 0.28; // 2.68m
 const TRACK_LENGTH = 90;
@@ -47,14 +48,17 @@ const DECK_PANELS: ReadonlyArray<{ x: number; z: number; side: -1 | 1 }> = (() =
   }
   return out;
 })();
-const DECK_STRIP_LEFT = new THREE.Color(0.55, 0.06, 0.1);
-const DECK_STRIP_RIGHT = new THREE.Color(0.06, 0.22, 0.6);
-
 export interface TrackEnvironmentProps {
   cameraPreset: CameraPreset;
+  hands: readonly [HandColors, HandColors];
 }
 
-export function TrackEnvironment({ cameraPreset }: TrackEnvironmentProps) {
+export function TrackEnvironment({ cameraPreset, hands }: TrackEnvironmentProps) {
+  // Each side of the stage wears its hand's colour; a near-black hand shows as dim grey
+  const [leftRail, rightRail] = useMemo(
+    () => hands.map((h) => h.glow.clone().multiplyScalar(h.dark ? 0.3 : 0.6)),
+    [hands],
+  );
   const { camera } = useThree();
   const playerBodyGroupRef = useRef<THREE.Group>(null);
 
@@ -107,18 +111,19 @@ export function TrackEnvironment({ cameraPreset }: TrackEnvironmentProps) {
     const strips = deckStripsRef.current;
     if (!panels || !strips) return;
     const m = new THREE.Matrix4();
+    const tint = new THREE.Color();
     DECK_PANELS.forEach((p, i) => {
       m.makeTranslation(p.x, DECK_Y, p.z);
       panels.setMatrixAt(i, m);
       const innerEdgeX = p.x - p.side * (DECK_PANEL_WIDTH / 2 - 0.05);
       m.makeTranslation(innerEdgeX, DECK_Y + 0.07, p.z);
       strips.setMatrixAt(i, m);
-      strips.setColorAt(i, p.side < 0 ? DECK_STRIP_LEFT : DECK_STRIP_RIGHT);
+      strips.setColorAt(i, tint.copy(p.side < 0 ? leftRail : rightRail).multiplyScalar(0.35));
     });
     panels.instanceMatrix.needsUpdate = true;
     strips.instanceMatrix.needsUpdate = true;
     if (strips.instanceColor) strips.instanceColor.needsUpdate = true;
-  }, []);
+  }, [leftRail, rightRail]);
 
   useEffect(() => {
     return () => {
@@ -171,11 +176,11 @@ export function TrackEnvironment({ cameraPreset }: TrackEnvironmentProps) {
 
       <mesh position={[-TRACK_WIDTH / 2 - 0.032, 0.038, TRACK_CENTER_Z]}>
         <boxGeometry args={[0.02, 0.014, TRACK_LENGTH]} />
-        <meshBasicMaterial color={[1.9, 0.22, 0.34]} toneMapped={false} />
+        <meshBasicMaterial color={leftRail} toneMapped={false} />
       </mesh>
       <mesh position={[TRACK_WIDTH / 2 + 0.032, 0.038, TRACK_CENTER_Z]}>
         <boxGeometry args={[0.02, 0.014, TRACK_LENGTH]} />
-        <meshBasicMaterial color={[0.22, 0.85, 2.2]} toneMapped={false} />
+        <meshBasicMaterial color={rightRail} toneMapped={false} />
       </mesh>
 
       {/* Subtle lane separator hairlines on runway */}
@@ -186,15 +191,15 @@ export function TrackEnvironment({ cameraPreset }: TrackEnvironmentProps) {
       {/* Subtle floor hit-plane guide hairline & low edge threshold ticks at z = 0 */}
       <mesh position={[0, 0.004, 0]}>
         <boxGeometry args={[TRACK_WIDTH, 0.005, 0.024]} />
-        <meshBasicMaterial color="#38bdf8" transparent opacity={0.45} />
+        <meshBasicMaterial color="#8b93a7" transparent opacity={0.45} />
       </mesh>
       <mesh position={[-TRACK_WIDTH / 2 - 0.07, 0.05, 0]}>
         <boxGeometry args={[0.035, 0.1, 0.035]} />
-        <meshBasicMaterial color="#f43f5e" transparent opacity={0.75} />
+        <meshBasicMaterial color={leftRail} transparent opacity={0.75} />
       </mesh>
       <mesh position={[TRACK_WIDTH / 2 + 0.07, 0.05, 0]}>
         <boxGeometry args={[0.035, 0.1, 0.035]} />
-        <meshBasicMaterial color="#38bdf8" transparent opacity={0.75} />
+        <meshBasicMaterial color={rightRail} transparent opacity={0.75} />
       </mesh>
 
       {/* 4x3 Hit-plane grid lines visible in Side/Top camera presets */}
@@ -215,17 +220,17 @@ export function TrackEnvironment({ cameraPreset }: TrackEnvironmentProps) {
         {/* Foot stance pads */}
         <mesh position={[-0.18, 0.012, 0]}>
           <boxGeometry args={[0.14, 0.006, 0.28]} />
-          <meshBasicMaterial color="#f43f5e" transparent opacity={0.7} />
+          <meshBasicMaterial color={leftRail} transparent opacity={0.7} />
         </mesh>
         <mesh position={[0.18, 0.012, 0]}>
           <boxGeometry args={[0.14, 0.006, 0.28]} />
-          <meshBasicMaterial color="#38bdf8" transparent opacity={0.7} />
+          <meshBasicMaterial color={rightRail} transparent opacity={0.7} />
         </mesh>
       </group>
 
       {/* Floating VR avatar holding both sabers (hidden only at first-person head height) */}
       <group ref={playerBodyGroupRef} position={[0, 0, PLAYER_MARKER_Z]} visible={cameraPreset !== "player"}>
-        <PlayerAvatar />
+        <PlayerAvatar hands={hands} />
       </group>
 
       {/* Flanking segmented matte deck panels with dim inner-edge accent strips */}

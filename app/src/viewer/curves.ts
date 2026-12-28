@@ -4,7 +4,7 @@ import {
   gridX,
   gridY,
 } from "./geometry";
-import { objectZAtTime } from "./timing";
+import { approachZ } from "./motion";
 import type { ViewerArc, ViewerChain } from "./types";
 
 export interface Vec3 {
@@ -28,50 +28,40 @@ export interface ChainLinkInstance {
   color: 0 | 1;
 }
 
+/** Length of an arc's handle for mu = 1, in metres. */
+export const ARC_HANDLE_M = 1.3;
+
 /**
- * Compute cubic Bezier control points for an arc at `currentTimeS`:
- * P0 = head, P1 = P0 + dir(d) * mu * k, P2 = P3 - dir(tc) * tmu * k, P3 = tail.
- * Control length k scales with head-to-tail distance and is clamped so multi-beat
- * high-NJS arcs curve gracefully within the playfield.
+ * Cubic Bezier control points for an arc at `currentTimeS`: each handle sits in the plane of its end
+ * note, along the cut direction, as long as `mu` / `tmu` say.
  */
 export function computeArcControlPoints(
   arc: ViewerArc,
   currentTimeS: number,
   njs: number,
+  halfJumpS = Infinity,
 ): ArcControlPoints {
   const p0: Vec3 = {
     x: gridX(arc.x),
     y: gridY(arc.y),
-    z: objectZAtTime(arc.timeS, currentTimeS, njs),
+    z: approachZ(arc.timeS - currentTimeS, halfJumpS, njs),
   };
   const p3: Vec3 = {
     x: gridX(arc.tx),
     y: gridY(arc.ty),
-    z: objectZAtTime(arc.tailTimeS, currentTimeS, njs),
+    z: approachZ(arc.tailTimeS - currentTimeS, halfJumpS, njs),
   };
-
-  const dx = p3.x - p0.x;
-  const dy = p3.y - p0.y;
-  const dz = p3.z - p0.z;
-  const dist = Math.hypot(dx, dy, dz);
-  const k = Math.max(0.6, Math.min(2.1, 0.45 * dist));
 
   const headDir = cutDirectionVector(arc.direction);
   const tailDir = cutDirectionVector(arc.tailDirection);
+  const k0 = arc.mu * ARC_HANDLE_M;
+  const k3 = arc.tmu * ARC_HANDLE_M;
 
   // Optional lateral bow for midAnchorMode (1=CW, 2=CCW) when head/tail share direction
   const bow = arc.midAnchorMode === 1 ? 0.35 : arc.midAnchorMode === 2 ? -0.35 : 0;
 
-  const p1: Vec3 = {
-    x: p0.x + headDir.x * arc.mu * k + bow,
-    y: p0.y + headDir.y * arc.mu * k,
-    z: p0.z + dz * 0.25,
-  };
-  const p2: Vec3 = {
-    x: p3.x - tailDir.x * arc.tmu * k + bow,
-    y: p3.y - tailDir.y * arc.tmu * k,
-    z: p0.z + dz * 0.75,
-  };
+  const p1: Vec3 = { x: p0.x + headDir.x * k0 + bow, y: p0.y + headDir.y * k0, z: p0.z };
+  const p2: Vec3 = { x: p3.x - tailDir.x * k3 + bow, y: p3.y - tailDir.y * k3, z: p3.z };
 
   return { p0, p1, p2, p3 };
 }

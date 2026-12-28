@@ -105,9 +105,10 @@ export function computeJumpMetrics(
 
   let hjd = 4;
   const spb = 60 / safeBpm;
-  while (njs * spb * hjd > 17.999 && hjd > 0.0625) {
+  while (njs * spb * hjd > 17.999) {
     hjd /= 2;
   }
+  hjd = Math.max(hjd, 1);
   const hjdBeats = Math.max(hjd + safeOffset, 0.25);
   const halfJumpDurationSec = hjdBeats * spb;
   const jumpDistance = njs * spb * hjdBeats * 2;

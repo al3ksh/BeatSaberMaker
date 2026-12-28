@@ -98,6 +98,26 @@ function makeState(
   return { color, intensity, r, g, b };
 }
 
+/** How an event looks `dt` seconds after it, before any transition toward the next one. */
+function ownState(ev: ViewerLightEvent, dt: number, palette: LightPalette): LightChannelState {
+  const f = Math.max(0, Math.min(2, ev.floatValue));
+  const { color, mode } = decodeValue(ev.value);
+
+  if (mode === "off") return makeState("off", 0, palette);
+  if (mode === "flash") {
+    const boost = Math.max(0, 1 - dt / 0.6);
+    return makeState(color, f * (1 + 0.6 * boost * boost), palette);
+  }
+  if (mode === "fade") {
+    const decay = Math.max(0, 1 - dt / 1.5);
+    return decay <= 0
+      ? makeState("off", 0, palette)
+      : makeState(color, f * 1.45 * decay * decay, palette);
+  }
+  return makeState(color, f, palette);
+}
+
+/** A "transition" event is where the light arrives: the one before it blends toward it. */
 function evalChannelAt(
   events: readonly ViewerLightEvent[],
   timeS: number,
@@ -107,36 +127,23 @@ function evalChannelAt(
   if (idx < 0) return makeState("off", 0, palette);
 
   const ev = events[idx];
-  const dt = Math.max(0, timeS - ev.timeS);
-  const f = Math.max(0, Math.min(2, ev.floatValue));
-  const { color, mode } = decodeValue(ev.value);
+  const state = ownState(ev, Math.max(0, timeS - ev.timeS), palette);
+  const next = events[idx + 1];
+  if (!next || next.timeS <= ev.timeS) return state;
+  const target = decodeValue(next.value);
+  if (target.mode !== "transition") return state;
 
-  if (mode === "off") return makeState("off", 0, palette);
-  if (mode === "on") return makeState(color, f, palette);
-  if (mode === "flash") {
-    const boost = Math.max(0, 1 - dt / 0.6);
-    const intensity = f * (1 + 0.6 * boost * boost);
-    return makeState(color, intensity, palette);
-  }
-  if (mode === "fade") {
-    const decay = Math.max(0, 1 - dt / 1.0);
-    const intensity = f * 1.45 * decay * decay;
-    return decay <= 0 ? makeState("off", 0, palette) : makeState(color, intensity, palette);
-  }
-
-  // Transition: smoothly interpolate from settled prior state over 0.5s
-  const prev =
-    idx > 0
-      ? evalChannelAt(events.slice(0, idx), ev.timeS - 1e-4, palette)
-      : makeState("off", 0, palette);
-  const alpha = Math.min(1, dt / 0.5);
-  const [tr, tg, tb] = palette[color];
+  const alpha = Math.min(1, (timeS - ev.timeS) / (next.timeS - ev.timeS));
+  const [tr, tg, tb] = palette[target.color];
+  const goal = Math.max(0, Math.min(2, next.floatValue));
+  // from darkness, only the brightness fades in: the colour is already the target's
+  const from = state.color === "off" ? { r: tr, g: tg, b: tb } : state;
   return {
-    color,
-    intensity: prev.intensity + (f - prev.intensity) * alpha,
-    r: prev.r + (tr - prev.r) * alpha,
-    g: prev.g + (tg - prev.g) * alpha,
-    b: prev.b + (tb - prev.b) * alpha,
+    color: target.color,
+    intensity: state.intensity + (goal - state.intensity) * alpha,
+    r: from.r + (tr - from.r) * alpha,
+    g: from.g + (tg - from.g) * alpha,
+    b: from.b + (tb - from.b) * alpha,
   };
 }
 
@@ -146,7 +153,7 @@ function buildLaserKeyframes(events: readonly ViewerLightEvent[]): LaserSpeedKey
   let lastTime = 0;
   let lastSpeed = 0;
   for (const e of events) {
-    basePhase += (e.timeS - lastTime) * lastSpeed;
+    basePhase = lastSpeed === 0 ? 0 : basePhase + (e.timeS - lastTime) * lastSpeed;
     const speed = Math.max(0, e.value) * 0.35;
     out.push({ timeS: e.timeS, speed, basePhase });
     lastTime = e.timeS;
@@ -159,6 +166,7 @@ function evalLaserPhase(frames: readonly LaserSpeedKeyframe[], timeS: number): n
   const idx = lastIndexAtOrBefore(frames, timeS);
   if (idx < 0) return 0;
   const f = frames[idx];
+  if (f.speed === 0) return 0;
   return f.basePhase + (timeS - f.timeS) * f.speed;
 }
 

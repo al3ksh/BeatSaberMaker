@@ -1,7 +1,7 @@
 export const LANE_WIDTH = 0.6;
 export const ROW_HEIGHT = 0.55;
 export const BASE_Y = 0.8;
-export const NOTE_SIZE = 0.42;
+export const NOTE_SIZE = 0.46;
 export const BOMB_RADIUS = 0.2;
 export const PLAYER_MARKER_Z = 1.15;
 
@@ -14,7 +14,7 @@ export interface CameraPresetConfig {
 }
 
 export const CAMERA_PRESETS: Record<CameraPreset, CameraPresetConfig> = {
-  player: { position: [0, 1.72, 2.55], target: [0, 1.35, -10], fov: 68 },
+  player: { position: [0, 1.75, 2.0], target: [0, 1.2, -8], fov: 70 },
   side: { position: [11.2, 2.15, -5.2], target: [0, 1.35, -5.2], fov: 50 },
   top: { position: [0, 18.0, -3.0], target: [0, 1.0, -5.2], fov: 56 },
 };
