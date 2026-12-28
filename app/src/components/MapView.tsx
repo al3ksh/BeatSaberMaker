@@ -13,7 +13,14 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type React from "react";
-import { EN, ENVIRONMENT_LABELS_EN, RANK_LABELS_EN, environmentLabel } from "../i18n/en";
+import {
+  EN,
+  ENVIRONMENT_LABELS_EN,
+  RANK_LABELS_EN,
+  environmentLabel,
+  extractErrorCode,
+  formatErrorEn,
+} from "../i18n/en";
 import { calm } from "../lib/motion";
 import { stageOf } from "../scene/stages";
 import type { ColorPalette, LibraryEntry, MapDensity } from "../types";
@@ -49,12 +56,14 @@ export function MapActions({ folder, title, onPreview, onRegenerate, onDelete, w
   const [error, setError] = useState<string | null>(null);
 
   async function exportZip() {
+    setError(null);
     setNote(null);
     try {
       await window.bsm.exportMapZip(folder, title);
       setNote(L.exportedSuccess);
-    } catch {
-      // Cancelled save dialog.
+    } catch (err) {
+      const code = extractErrorCode(err);
+      if (code !== "cancelled") setError(formatErrorEn(code));
     }
   }
 

@@ -639,6 +639,54 @@
 .job small {
   font-variant-numeric: tabular-nums;
 }
+/* What is missing on this PC */
+.job.need {
+  grid-template-columns: minmax(0, 1fr) auto;
+  min-height: 56px;
+  padding: 9px 12px 9px 15px;
+}
+.job.need:hover {
+  background: var(--hover);
+}
+.job.need small {
+  display: block;
+  font-size: 13.5px;
+}
+.setup > p {
+  max-width: 46ch;
+  margin-top: 12px;
+  font-size: 17px;
+  text-wrap: pretty;
+}
+.setup > .error {
+  font-size: 15px;
+}
+.load {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0 14px;
+  align-items: baseline;
+  max-width: 540px;
+  margin-top: 22px;
+  font-variant-numeric: tabular-nums;
+}
+.load > b:nth-of-type(2) {
+  font-size: 30px;
+  font-weight: 850;
+  font-stretch: 118%;
+  line-height: 1;
+}
+.load .bar,
+.load small {
+  grid-column: 1/-1;
+}
+.load .bar {
+  height: 8px;
+  margin: 10px 0 12px;
+}
+.load small {
+  font-size: 14.5px;
+}
 .shell:has(> .wall) .job {
   left: auto;
   right: 36px;
@@ -727,6 +775,7 @@
   bottom: 32px;
 }
 .stage > h2,
+.setup > h2,
 .name {
   font-weight: 850;
   font-stretch: 118%;

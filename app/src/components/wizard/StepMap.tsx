@@ -39,6 +39,8 @@ export interface StepMapProps {
   song: SongDraft;
   /** Maps in the queue before this one. */
   queued?: number;
+  /** What a new map waits for first, instead of the queue. */
+  waitsFor?: string | null;
   error?: string | null;
   onChange: (next: MapGenerationConfig) => void;
   onSongChange: (next: SongDraft) => void;
@@ -137,6 +139,7 @@ export function StepMap({
   palettes,
   song,
   queued = 0,
+  waitsFor,
   error,
   onChange,
   onSongChange,
@@ -191,7 +194,7 @@ export function StepMap({
   }));
 
   const count = single ? 1 : selected.length;
-  const summary = [M.levelCount(count), queued > 0 && M.startsAfter(queued)].filter(Boolean).join(", ");
+  const summary = [M.levelCount(count), waitsFor || (queued > 0 && M.startsAfter(queued))].filter(Boolean).join(", ");
 
   return (
     <>

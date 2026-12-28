@@ -32,38 +32,36 @@ async function launchApp(extraEnv: Record<string, string>) {
 }
 
 test.describe("BeatSaberMaker Electron E2E", () => {
-  test("1. first-run blocks until valid CustomLevels picked, and auto-detect skips gate", async () => {
+  test("1. New Map asks for the game folder, and a detected one is used without asking", async () => {
     const tmp1 = fs.mkdtempSync(path.join(os.tmpdir(), "bsm-e2e-fr-"));
     const bsRoot = path.join(tmp1, "Beat Saber");
     fs.mkdirSync(path.join(bsRoot, "Beat Saber_Data"), { recursive: true });
 
     const { electronApp, page } = await launchApp({ BSM_FAKE_DETECTED_CL: "" });
     try {
-      await expect(page.getByText("First-Time Setup")).toBeVisible();
-      const nextButton = page.getByRole("button", { name: "Next" });
-      await expect(nextButton).toBeDisabled();
+      await expect(page.getByPlaceholder(/spotify link/i)).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Where is Beat Saber?" })).toBeVisible();
 
       await electronApp.evaluate(async ({ dialog }, picked) => {
         dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [picked] });
       }, bsRoot);
 
-      await page.getByRole("button", { name: "Choose Folder" }).click();
-      await expect(nextButton).toBeEnabled();
-      await nextButton.click();
-
-      await expect(page.getByPlaceholder(/spotify link/i)).toBeVisible();
+      await page.getByRole("button", { name: "Choose the folder" }).click();
+      await expect(page.getByRole("heading", { name: "Where is Beat Saber?" })).toHaveCount(0);
+      await expect(page.getByRole("heading", { name: "Your first map starts with a song" })).toBeVisible();
     } finally {
       await electronApp.close();
       fs.rmSync(tmp1, { recursive: true, force: true });
     }
 
-    // With detected CustomLevels, FirstRun is skipped automatically
+    // A detected folder leaves nothing to ask.
     const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), "bsm-e2e-auto-"));
     const detectedCl = path.join(tmp2, "CustomLevels");
     fs.mkdirSync(detectedCl, { recursive: true });
     const app2 = await launchApp({ BSM_FAKE_DETECTED_CL: detectedCl });
     try {
       await expect(app2.page.getByPlaceholder(/spotify link/i)).toBeVisible();
+      await expect(app2.page.getByRole("heading", { name: "Where is Beat Saber?" })).toHaveCount(0);
     } finally {
       await app2.electronApp.close();
       fs.rmSync(tmp2, { recursive: true, force: true });

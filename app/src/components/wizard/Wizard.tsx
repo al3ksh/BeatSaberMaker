@@ -15,6 +15,7 @@ import { stageOf } from "../../scene/stages";
 import type { ColorPalette, LibraryEntry, MapGenerationConfig } from "../../types";
 import { type BackdropState, useBackdrop } from "../Backdrop";
 import { NoteIcon } from "../icons";
+import { type SetupState, SetupStage, SetupStrip } from "../Setup";
 import { Facts, Screen, mapColors, titleSize, useDensity } from "../layout";
 import { StepMap } from "./StepMap";
 import { EMPTY_SONG, type SongDraft, StepSong, type StepSongProps, fromFile } from "./StepSong";
@@ -25,6 +26,8 @@ const S = EN.wizard.song;
 const LEAVE_MS = 430;
 
 export interface WizardProps {
+  /** What this PC still needs before a map can be made. */
+  setup?: SetupState | null;
   regenerateTarget: LibraryEntry | null;
   /** Data URL of the target's cover. */
   regenerateCover?: string | null;
@@ -106,6 +109,7 @@ function LatestMap({ entry, onOpen }: { entry: LibraryEntry; onOpen?: (entry: Li
 }
 
 export function Wizard({
+  setup,
   regenerateTarget,
   regenerateCover,
   environments,
@@ -231,8 +235,10 @@ export function Wizard({
       <Screen
         panel={
           <StepSong
+            searchable={setup?.step !== "engine"}
             song={song}
-            recent={latest && library?.slice(1)}
+            // The newest one is on the right, unless something else is there.
+            recent={setup ? library : latest && library?.slice(1)}
             covers={covers}
             onOpenMap={onOpenMap}
             onChange={pickSong}
@@ -249,6 +255,7 @@ export function Wizard({
             palettes={palettes}
             song={song}
             queued={queued}
+            waitsFor={setup && EN.setup[setup.step === "engine" ? "startsWhenReady" : "startsWithFolder"]}
             error={enqueueError}
             isRegenerate={Boolean(regenerateTarget)}
             isSubmitting={submitting}
@@ -256,12 +263,15 @@ export function Wizard({
             onSongChange={setSong}
             onGenerate={() => void handleEnqueue()}
           />
+        ) : setup ? (
+          library && <SetupStage key={setup.step} setup={setup} />
         ) : latest ? (
           <LatestMap key={latest.id} entry={latest} onOpen={onOpenMap} />
         ) : (
           library && <h2 style={{ fontSize: titleSize(S.first) }}>{S.first}</h2>
         )}
       </Screen>
+      {setup && picked && <SetupStrip setup={setup} />}
       <div className="dropover" aria-hidden="true">
         <span>{S.dropHere}</span>
       </div>

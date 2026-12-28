@@ -18,7 +18,6 @@ import type React from "react";
 import { EN, extractErrorCode, formatErrorEn } from "./i18n/en";
 import { Shell } from "./components/Backdrop";
 import { ConfirmDelete } from "./components/ConfirmDelete";
-import { FirstRun } from "./components/FirstRun";
 import { LibraryView } from "./components/LibraryView";
 import { MapView } from "./components/MapView";
 import { Menu, type MenuState, menuAt } from "./components/Menu";
@@ -26,6 +25,7 @@ import { QueuePanel } from "./components/QueuePanel";
 import { QueueStatusBar } from "./components/QueueStatusBar";
 import { SettingsButton } from "./components/SettingsButton";
 import { SettingsView } from "./components/SettingsView";
+import { SetupStrip, useSetup } from "./components/Setup";
 import { Toast } from "./components/Toast";
 import { type Tab, TopBar } from "./components/TopBar";
 import { Thumb } from "./components/layout";
@@ -63,7 +63,6 @@ export function App() {
   const [startup, setStartup] = useState<StartupState | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [info, setInfo] = useState<EngineInfo | null>(null);
-  const [needsFirstRun, setNeedsFirstRun] = useState(false);
   const [tab, setTab] = useState<Tab>("create");
   const [regenerateTarget, setRegenerateTarget] = useState<LibraryEntry | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({ state: "idle" });
@@ -86,6 +85,21 @@ export function App() {
 
   const queue = useQueue();
   const activeQueueCount = (queue.activeItem ? 1 : 0) + queue.waitingCount;
+
+  async function loadStartup() {
+    const state = await window.bsm?.getStartupState();
+    if (!state || !mountedRef.current) return;
+    setStartup(state);
+    setSettings(state.settings);
+    setInfo(state.info);
+  }
+
+  const setup = useSetup({
+    needsEngine: Boolean(startup?.needsEnginePack),
+    settings,
+    onInstalled: loadStartup,
+    onFolder: setSettings,
+  });
 
   useEffect(() => {
     mountedRef.current = true;
@@ -125,13 +139,7 @@ export function App() {
       }
     }
 
-    window.bsm?.getStartupState().then((state) => {
-      if (!active) return;
-      setStartup(state);
-      setSettings(state.settings);
-      setInfo(state.info);
-      setNeedsFirstRun(state.needsEnginePack || !state.settings.customLevels);
-    });
+    void loadStartup();
 
     window.bsm
       ?.listLibrary?.()
@@ -270,8 +278,9 @@ export function App() {
     try {
       await window.bsm.exportMapZip(folder, title);
       show({ text: EN.library.exportedSuccess });
-    } catch {
-      // Cancelled save dialog.
+    } catch (err) {
+      const code = extractErrorCode(err);
+      if (code !== "cancelled") show({ text: formatErrorEn(code), alert: true });
     }
   }
 
@@ -385,21 +394,6 @@ export function App() {
     );
   }
 
-  if (needsFirstRun) {
-    return (
-      <Shell>
-        <FirstRun
-          startup={startup}
-          onComplete={(nextSettings, nextInfo) => {
-            setSettings(nextSettings);
-            if (nextInfo) setInfo(nextInfo);
-            setNeedsFirstRun(false);
-          }}
-        />
-      </Shell>
-    );
-  }
-
   return (
     <>
       <Shell>
@@ -437,6 +431,7 @@ export function App() {
 
         <Wizard
           hidden={tab !== "create"}
+          setup={setup}
           regenerateTarget={regenerateTarget}
           regenerateCover={regenerateTarget ? libraryCovers[regenerateTarget.id] : null}
           environments={info?.environments}
@@ -508,6 +503,7 @@ export function App() {
         {tab !== "queue" && !opened && (
           <QueueStatusBar items={queue.items} onOpenQueue={() => goTo("queue")} />
         )}
+        {setup && tab !== "create" && !opened && <SetupStrip setup={setup} />}
         {notice && <Toast key={notice.text} {...notice} onDismiss={dismissNotice} />}
         {menu && <Menu {...menu} onClose={closeMenu} />}
         {doomed && (

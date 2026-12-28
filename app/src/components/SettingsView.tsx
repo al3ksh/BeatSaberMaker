@@ -80,9 +80,11 @@ export function SettingsView({
               >
                 {S.changeFolder}
               </button>
-              <button type="button" className="under" onClick={handleAutoDetect}>
-                {S.detectAuto}
-              </button>
+              {info && (
+                <button type="button" className="under" onClick={handleAutoDetect}>
+                  {S.detectAuto}
+                </button>
+              )}
               {folderError && <span className="under error">{folderError}</span>}
             </div>
             <div>
@@ -107,9 +109,11 @@ export function SettingsView({
               <span>
                 <b>{S.deviceLabel}</b>
                 <small>
-                  {info?.cuda_available
-                    ? `${S.gpuDetectedPrefix} ${info.gpu_name ?? "NVIDIA CUDA"}`
-                    : S.cpuNotice}
+                  {!info
+                    ? "-"
+                    : info.cuda_available
+                      ? `${S.gpuDetectedPrefix} ${info.gpu_name ?? "NVIDIA CUDA"}`
+                      : S.cpuNotice}
                 </small>
               </span>
               <Select

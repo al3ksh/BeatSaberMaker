@@ -25,6 +25,8 @@ export const EMPTY_SONG: SongDraft = {
 };
 
 export interface StepSongProps {
+  /** Searching is the engine's work: without it only a file can be picked. */
+  searchable?: boolean;
   song: SongDraft;
   /** The newest maps, shown until there is something to show for a search. */
   recent?: LibraryEntry[];
@@ -75,6 +77,7 @@ export function fromFile(path: string): SongDraft {
 
 /** The left panel of New Map: find a song on YouTube or on this PC. */
 export function StepSong({
+  searchable = true,
   song,
   recent = [],
   covers,
@@ -138,7 +141,8 @@ export function StepSong({
           className="field"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder={S.searchPlaceholder}
+          disabled={!searchable}
+          placeholder={searchable ? S.searchPlaceholder : EN.setup.searchLater}
           aria-label={S.searchLabel}
         />
         <button type="submit" className="send" aria-label={S.searchLabel} disabled={!query.trim() || Boolean(busy)}>
