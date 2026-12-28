@@ -125,6 +125,35 @@ describe("readMapDensity", () => {
     expect(density.colors).toBeNull();
   });
 
+  it("samples the busiest stretch of the hardest level that is easy to follow", async () => {
+    const wild = Array.from({ length: 600 }, (_, i) => ({ b: i / 10, c: 0 }));
+    const dir = await makeMap({
+      "Info.dat": info([beatmap("Hard", "hard.dat"), beatmap("ExpertPlus", "xp.dat")]),
+      "hard.dat": {
+        version: "3.3.0",
+        colorNotes: [
+          { b: 5, c: 0 },
+          { b: 50, c: 1, x: 3, y: 2, d: 6 },
+          { b: 52, c: 0, x: 1, y: 0, d: 1 },
+        ],
+        obstacles: [
+          { b: 51, d: 2, x: 4, y: 0, w: 1, h: 5 },
+          { b: 10, d: 1, x: 0, y: 0, w: 1, h: 5 },
+        ],
+      },
+      "xp.dat": { version: "3.3.0", colorNotes: wild },
+    });
+
+    expect((await readMapDensity(dir)).sample).toEqual({
+      seconds: 33,
+      notes: [
+        [0, 1, 3, 2, 6],
+        [2, 0, 1, 0, 1],
+      ],
+      walls: [[1, 2, 4, 0, 1, 5]],
+    });
+  });
+
   it("caches until a file of the map changes", async () => {
     const dir = await makeMap({
       "Info.dat": info([beatmap("Hard", "hard.dat")]),

@@ -7,9 +7,12 @@ import {
   RANK_ORDER,
   readJsonFile,
 } from "./mapReader";
-import type { MapDensity, MapRgb } from "./types";
+import type { MapDensity, MapRgb, MapSample } from "./types";
 
 const SLICES = 120;
+const SAMPLE_S = 32;
+/** The track shows the hardest level that is still easy to follow. */
+const SAMPLE_NPS = 4.5;
 const CACHE_LIMIT = 100;
 const cache = new Map<string, { stamp: string; density: MapDensity }>();
 
@@ -43,23 +46,71 @@ function tempoMap(baseBpm: number, offset: number, events: unknown): (beat: numb
   };
 }
 
-/** Times of the colour notes per hand; bombs are not notes. */
-function noteTimes(
+interface Note {
+  time: number;
+  hand: 0 | 1;
+  /** Lane, row and cut direction. */
+  place: [number, number, number];
+}
+
+/** The colour notes; bombs are not notes. */
+function readNotes(
   raw: Record<string, unknown>,
-  bpm: number,
-  offset: number,
-): Array<{ time: number; hand: 0 | 1 }> {
-  const v2 = "_notes" in raw && !("colorNotes" in raw);
-  const toSeconds = tempoMap(bpm, offset, v2 ? [] : raw.bpmEvents);
+  toSeconds: (beat: number) => number,
+): Note[] {
+  const v2 = isV2(raw);
   const v4Data = objects(raw.colorNotesData);
-  const out: Array<{ time: number; hand: 0 | 1 }> = [];
+  const out: Note[] = [];
   for (const n of objects(v2 ? raw._notes : raw.colorNotes)) {
-    const color = Number(v2 ? n._type : (n.c ?? v4Data[Number(n.i ?? 0)]?.c ?? 0));
+    const data = v2
+      ? { c: n._type, x: n._lineIndex, y: n._lineLayer, d: n._cutDirection }
+      : { ...v4Data[Number(n.i ?? 0)], ...n };
+    const color = Number(data.c ?? 0);
     const time = toSeconds(Number((v2 ? n._time : n.b) ?? 0));
     if ((color !== 0 && color !== 1) || !Number.isFinite(time)) continue;
-    out.push({ time, hand: color });
+    const place: Note["place"] = [Number(data.x ?? 0), Number(data.y ?? 0), Number(data.d ?? 0)];
+    out.push({ time, hand: color, place });
   }
   return out;
+}
+
+const isV2 = (raw: Record<string, unknown>) => "_notes" in raw && !("colorNotes" in raw);
+
+/** The walls of a v3 map as [start, duration, x, y, width, height]. */
+function readWalls(raw: Record<string, unknown>, toSeconds: (beat: number) => number): number[][] {
+  return objects(raw.obstacles)
+    .map((o) => {
+      const [b, d, x, y, w, h] = [o.b, o.d, o.x, o.y, o.w, o.h].map((v) => Number(v ?? 0));
+      const start = toSeconds(b);
+      return [start, toSeconds(b + d) - start, x, y, w, h];
+    })
+    .filter((wall) => wall.every(Number.isFinite) && wall[1] > 0);
+}
+
+/** The stretch of a level with the most notes and walls, moved to start at zero. */
+function sampleOf(notes: Note[], walls: number[][]): MapSample | null {
+  if (!notes.length) return null;
+  const sorted = [...notes].sort((a, b) => a.time - b.time);
+  const starts = walls.map((w) => w[0]).sort((a, b) => a - b);
+  let from = sorted[0].time;
+  let most = 0;
+  for (const { time } of sorted) {
+    const inside = (t: number) => t >= time && t < time + SAMPLE_S;
+    const n = sorted.filter((o) => inside(o.time)).length + starts.filter(inside).length;
+    if (n > most) [most, from] = [n, time];
+  }
+  const round = (v: number) => Math.round(v * 1000) / 1000;
+  const inside = (t: number) => t >= from && t < from + SAMPLE_S;
+  return {
+    // A breath before it starts over.
+    seconds: SAMPLE_S + 1,
+    notes: sorted
+      .filter((n) => inside(n.time) && n.place[0] >= 0 && n.place[0] <= 3)
+      .map((n) => [round(n.time - from), n.hand, ...n.place]),
+    walls: walls
+      .filter((w) => inside(w[0]))
+      .map(([t, d, ...box]) => [round(t - from), round(Math.min(d, SAMPLE_S)), ...box]),
+  };
 }
 
 /** Length of an Ogg file from the granule position of its last page, or null. */
@@ -153,13 +204,18 @@ async function computeDensity(folder: string): Promise<MapDensity> {
     .filter((s) => s.characteristic === main)
     .sort((a, b) => (RANK_ORDER[a.rank] ?? 99) - (RANK_ORDER[b.rank] ?? 99));
 
-  const parsed: Array<{ rank: string; notes: ReturnType<typeof noteTimes> }> = [];
+  const parsed: Array<{ rank: string; notes: Note[]; walls: number[][] }> = [];
   for (const spec of specs) {
     const diffPath = await findCaseInsensitiveFile(folder, spec.filename);
     if (!diffPath) continue;
     try {
       const raw = await readJsonFile(diffPath);
-      parsed.push({ rank: spec.rank, notes: noteTimes(raw, bpm, offset) });
+      const toSeconds = tempoMap(bpm, offset, isV2(raw) ? [] : raw.bpmEvents);
+      parsed.push({
+        rank: spec.rank,
+        notes: readNotes(raw, toSeconds),
+        walls: readWalls(raw, toSeconds),
+      });
     } catch {
       // Skip unreadable difficulty files.
     }
@@ -187,7 +243,14 @@ async function computeDensity(folder: string): Promise<MapDensity> {
     return { rank, nNotes: notes.length, left: hands[0], right: hands[1] };
   });
 
-  return { durationS, levels, colors: schemeColors(info, specs.map((s) => s.db)) };
+  const shown =
+    parsed.filter((l) => l.notes.length / durationS <= SAMPLE_NPS).pop() ?? parsed[0];
+  return {
+    durationS,
+    levels,
+    colors: schemeColors(info, specs.map((s) => s.db)),
+    sample: shown ? sampleOf(shown.notes, shown.walls) : null,
+  };
 }
 
 /** Changes whenever a file of the map is added, removed or rewritten. */

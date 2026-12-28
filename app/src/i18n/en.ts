@@ -164,6 +164,7 @@ export const EN = {
       searching: "Searching...",
       resolving: "Fetching video info...",
       noResults: "No results found for that query.",
+      latestMap: "Your latest map",
       dropzoneTitle: "Drop an audio file",
       dropzoneBrowse: "or click to browse",
       dropzoneHint: "MP3, WAV, OGG, FLAC, M4A",

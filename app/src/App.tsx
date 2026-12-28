@@ -299,6 +299,8 @@ export function App() {
           regenerateCover={regenerateTarget ? libraryCovers[regenerateTarget.id] : null}
           environments={info?.environments}
           palettes={info?.palettes}
+          latest={previewFolder ? undefined : libraryEntries[0] ?? (libraryLoaded ? null : undefined)}
+          onPreview={(folder) => setPreviewFolder(folder)}
           onClearRegenerate={() => setRegenerateTarget(null)}
           onGoToQueue={() => setTab("queue")}
         />

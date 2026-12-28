@@ -235,4 +235,15 @@ export interface MapDensity {
   levels: Array<{ rank: string; nNotes: number; left: number[]; right: number[] }>;
   /** The map's own saber colours (#rrggbb), or null for the game's default red and blue. */
   colors: { left: string; right: string } | null;
+  /** About half a minute of one level, for the moving track; null without notes. */
+  sample: MapSample | null;
+}
+
+/** A stretch of a map in seconds from its start; it is played in a loop. */
+export interface MapSample {
+  seconds: number;
+  /** [time, hand, lane, row, cut direction] */
+  notes: number[][];
+  /** [time, duration, x, y, width, height] */
+  walls: number[][];
 }

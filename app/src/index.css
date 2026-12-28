@@ -164,6 +164,40 @@
     scrollbar-width: thin;
     scrollbar-color: var(--line) transparent;
   }
+  /* The track fills what is left of the first screen, edge to edge. */
+  .page:has(.stage) {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .stage {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    margin: 0 -32px -24px;
+  }
+  .playfield {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .now {
+    position: absolute;
+    inset: auto 32px 24px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  /* Keeps the track's lines out of the text. */
+  .now > span {
+    margin: 0 0 -6px -10px;
+    padding: 6px 10px;
+    border-radius: 5px;
+    background: var(--bg);
+  }
+
   .side {
     display: flex;
     flex-direction: column;
@@ -229,7 +263,7 @@
     cursor: pointer;
   }
   .btn:hover {
-    background: #403c4c;
+    background: color-mix(in srgb, var(--lift) 93%, #fff);
   }
   .btn.small {
     height: 36px;
@@ -675,6 +709,12 @@
 @media (prefers-reduced-motion: no-preference) {
   .side .cov {
     animation: cover-in 0.22s ease-out;
+  }
+  .side,
+  .side .end,
+  .side .field,
+  .side .btn:not(.pri) {
+    transition: background-color 0.3s;
   }
   .bar i,
   .run i {

@@ -1,6 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type React from "react";
+import { coverTint, saberTint } from "../lib/coverTint";
 import type { ColorPalette, MapDensity } from "../types";
+
+const NO_TINT: React.CSSProperties = {};
+
+/** Lets the cover in the right panel colour that panel. */
+const PanelTint = createContext<((tint: React.CSSProperties) => void) | null>(null);
 
 /** A list on the left and the panel about the chosen song on the right. */
 export function Screen({
@@ -8,10 +14,13 @@ export function Screen({
   children,
   ...rest
 }: React.HTMLAttributes<HTMLDivElement> & { aside?: React.ReactNode }) {
+  const [tint, setTint] = useState(NO_TINT);
   return (
     <div className="screen" {...rest}>
       <main className="page">{children}</main>
-      <aside className="side">{aside}</aside>
+      <aside className="side" style={tint}>
+        <PanelTint.Provider value={setTint}>{aside}</PanelTint.Provider>
+      </aside>
     </div>
   );
 }
@@ -53,6 +62,20 @@ export function Cover({
   fit?: boolean;
   style?: React.CSSProperties;
 }) {
+  const setTint = useContext(PanelTint);
+  useEffect(() => {
+    if (!setTint) return;
+    if (!src) {
+      setTint(colors.left === DEFAULT_COLORS.left ? NO_TINT : saberTint(colors.left));
+      return;
+    }
+    let active = true;
+    void coverTint(src).then((tint) => active && setTint(tint));
+    return () => {
+      active = false;
+    };
+  }, [setTint, src, colors.left]);
+  useEffect(() => () => setTint?.(NO_TINT), [setTint]);
   const className = fit ? "cov fit" : "cov";
   if (src) return <img key={src} className={className} style={style} src={src} alt={alt} />;
   return (

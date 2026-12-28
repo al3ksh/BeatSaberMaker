@@ -1,8 +1,10 @@
 import { useState } from "react";
 import type React from "react";
 import { formatErrorEn, EN, extractErrorCode } from "../../i18n/en";
-import type { YouTubeItem } from "../../types";
-import { Cover, Screen, formatDuration } from "../layout";
+import { EXAMPLE_TRACK } from "../../lib/exampleTrack";
+import type { LibraryEntry, YouTubeItem } from "../../types";
+import { Playfield } from "../Playfield";
+import { Cover, Screen, formatDuration, mapColors, useDensity } from "../layout";
 
 export interface SongDraft {
   sourceType: "youtube" | "file" | "cached";
@@ -25,11 +27,39 @@ export const EMPTY_SONG: SongDraft = {
 export interface StepSongProps {
   song: SongDraft;
   hidden?: boolean;
+  /** The newest map: its notes run under the empty search. Null: there are none yet. */
+  latest?: LibraryEntry | null;
+  onPreview?: (folder: string) => void;
   onChange: (next: SongDraft) => void;
   onNext: () => void;
 }
 
 const S = EN.wizard.song;
+
+function LatestMap({ entry, onPreview }: { entry: LibraryEntry | null; onPreview?: (folder: string) => void }) {
+  const density = useDensity(entry?.folder);
+  const own = entry && density?.sample ? entry : null;
+  // Until the map is read there is nothing to show; an example is for a library without maps.
+  if (entry && !density) return null;
+  return (
+    <div className="stage">
+      <Playfield sample={(own && density?.sample) || EXAMPLE_TRACK} colors={mapColors(own ? density : null)} />
+      {own && (
+        <div className="now">
+          <span className="min-w-0">
+            <span className="d">{S.latestMap}</span>
+            <span className="t">{own.title}</span>
+          </span>
+          {onPreview && (
+            <button type="button" className="btn small" onClick={() => onPreview(own.folder)}>
+              {EN.library.preview}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function isLikelyYouTubeUrl(text: string): boolean {
   return /^https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)\//i.test(text.trim());
@@ -61,7 +91,7 @@ function fromFile(path: string): SongDraft {
   };
 }
 
-export function StepSong({ song, hidden, onChange, onNext }: StepSongProps) {
+export function StepSong({ song, hidden, latest, onPreview, onChange, onNext }: StepSongProps) {
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [results, setResults] = useState<YouTubeItem[]>([]);
@@ -114,6 +144,7 @@ export function StepSong({ song, hidden, onChange, onNext }: StepSongProps) {
   }
 
   const picked = Boolean(song.sourcePathOrUrl);
+  const idle = !picked && !busy && !errorMsg && !hasSearched;
   const canProceed = picked && Boolean(song.title.trim());
 
   return (
@@ -237,6 +268,7 @@ export function StepSong({ song, hidden, onChange, onNext }: StepSongProps) {
         })}
         {!busy && hasSearched && results.length === 0 && <p className="d">{S.noResults}</p>}
       </div>
+      {idle && latest !== undefined && <LatestMap entry={latest} onPreview={onPreview} />}
     </Screen>
   );
 }

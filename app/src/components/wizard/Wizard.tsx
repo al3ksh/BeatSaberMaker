@@ -15,6 +15,8 @@ export interface WizardProps {
   palettes?: ColorPalette[];
   /** Kept mounted while another tab is shown, so the search and the choices stay. */
   hidden?: boolean;
+  latest?: LibraryEntry | null;
+  onPreview?: (folder: string) => void;
   onClearRegenerate: () => void;
   onGoToQueue?: () => void;
 }
@@ -25,6 +27,8 @@ export function Wizard({
   environments,
   palettes,
   hidden,
+  latest,
+  onPreview,
   onClearRegenerate,
   onGoToQueue,
 }: WizardProps) {
@@ -85,6 +89,8 @@ export function Wizard({
   if (step === 1) {
     return (
       <StepSong
+        latest={latest}
+        onPreview={onPreview}
         song={song}
         hidden={hidden}
         onChange={setSong}
