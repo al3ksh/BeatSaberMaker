@@ -56,14 +56,14 @@ function mimeForImageExt(ext: string): string | null {
 }
 
 /** [result field, colorScheme key, difficulty _customData key] */
-const COLOR_KEYS: Array<[keyof MapColors, string, string | null]> = [
+const COLOR_KEYS: Array<[keyof MapColors, string, string]> = [
   ["left", "saberAColor", "_colorLeft"],
   ["right", "saberBColor", "_colorRight"],
   ["envLeft", "environmentColor0", "_envColorLeft"],
   ["envRight", "environmentColor1", "_envColorRight"],
   ["obstacle", "obstaclesColor", "_obstacleColor"],
-  ["envLeftBoost", "environmentColor0Boost", null],
-  ["envRightBoost", "environmentColor1Boost", null],
+  ["envLeftBoost", "environmentColor0Boost", "_envColorLeftBoost"],
+  ["envRightBoost", "environmentColor1Boost", "_envColorRightBoost"],
 ];
 
 function asObject(value: unknown): Record<string, unknown> | null {
@@ -96,7 +96,7 @@ function readColors(
 
   const colors: MapColors = {};
   for (const [field, schemeKey, customKey] of COLOR_KEYS) {
-    const rgb = parseRgb(scheme?.[schemeKey]) ?? (customKey ? parseRgb(custom?.[customKey]) : null);
+    const rgb = parseRgb(scheme?.[schemeKey]) ?? parseRgb(custom?.[customKey]);
     if (rgb) colors[field] = rgb;
   }
   return Object.keys(colors).length > 0 ? colors : undefined;

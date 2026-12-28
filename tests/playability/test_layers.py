@@ -255,3 +255,8 @@ def test_bomb_on_arc_covers_a_curve_that_swings_wide():
 def test_bomb_on_arc_with_dots_and_no_length():
     dot = Arc(10.0, 20.0, 1, 3, 0, 8, 10.0, 20.0, 3, 0, 8)
     assert arc_cells([dot], 10.0) == {(3, 0), (2, 0), (3, 1), (2, 1)}
+
+
+def test_bomb_on_arc_sees_the_bulge_of_a_very_short_arc():
+    arc = Arc(10.0, 57.5, 0, 0, 1, 3, 10.07, 57.9, 0, 1, 2)
+    assert bomb_on_arc(Bomb(10.0, 57.5, 2, 1), [arc])

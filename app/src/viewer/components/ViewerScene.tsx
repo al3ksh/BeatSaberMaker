@@ -158,7 +158,7 @@ export function ViewerScene({
       <CameraRig preset={cameraPreset} />
       <DefaultEnvironmentLights
         lightEvents={difficulty.lightEvents}
-        colors={colors}
+        colors={viewerColors.lights}
         getTimeS={getTimeS}
       />
       <TrackEnvironment cameraPreset={cameraPreset} />

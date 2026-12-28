@@ -158,7 +158,9 @@ def arc_cells(arcs: Sequence[Arc], time_s: float) -> set[Cell]:
     for a in arcs:
         if not a.time_s - ARC_BOMB_WINDOW_S <= time_s <= a.tail_time_s + ARC_BOMB_WINDOW_S:
             continue
-        moments = [time_s + k * ARC_BOMB_WINDOW_S / 2 for k in range(-2, 3)]
+        t0 = max(time_s - ARC_BOMB_WINDOW_S, a.time_s)
+        t1 = max(min(time_s + ARC_BOMB_WINDOW_S, a.tail_time_s), t0)
+        moments = [t0 + k * (t1 - t0) / 6 for k in range(7)]
         out |= {(x, y) for x in range(4) for y in range(3)
                 if any(_off_arc(a, t, x, y) < ARC_BOMB_CELLS for t in moments)}
     return out

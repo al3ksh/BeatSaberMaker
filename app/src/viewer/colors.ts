@@ -19,6 +19,8 @@ export interface WallColors {
 export interface ViewerColors {
   hands: [HandColors, HandColors];
   obstacle: WallColors;
+  /** The map's light colours, linear. */
+  lights?: MapColors;
 }
 
 export const RIM_COLOR = new THREE.Color("#8b93a7");
@@ -52,6 +54,12 @@ const DEFAULT_HANDS: [HandColors, HandColors] = [
 
 const DEFAULT_WALL: WallColors = { fill: [0.95, 0.09, 0.19], edge: [2.2, 0.25, 0.42] };
 
+/** Map files hold sRGB; the shaders and lights work with linear values. */
+export function toLinear(rgb: MapRgb): [number, number, number] {
+  const c = new THREE.Color().setRGB(rgb[0], rgb[1], rgb[2], THREE.SRGBColorSpace);
+  return [c.r, c.g, c.b];
+}
+
 function luminance(c: THREE.Color): number {
   return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
 }
@@ -77,9 +85,18 @@ export function resolveHandColors(rgb: MapRgb | undefined, fallback: HandColors)
   };
 }
 
+function linearLights(colors: MapColors): MapColors {
+  const out: MapColors = {};
+  for (const key of ["envLeft", "envRight", "envLeftBoost", "envRightBoost"] as const) {
+    const rgb = colors[key];
+    if (rgb) out[key] = toLinear(rgb);
+  }
+  return out;
+}
+
 /** The map's colours for the viewer; anything the map does not set keeps the fixed colour. */
 export function resolveViewerColors(colors?: MapColors): ViewerColors {
-  const obstacle = colors?.obstacle;
+  const obstacle = colors?.obstacle && toLinear(colors.obstacle);
   return {
     hands: [
       resolveHandColors(colors?.left, DEFAULT_HANDS[0]),
@@ -87,9 +104,10 @@ export function resolveViewerColors(colors?: MapColors): ViewerColors {
     ],
     obstacle: obstacle
       ? {
-          fill: [obstacle[0], obstacle[1], obstacle[2]],
+          fill: obstacle,
           edge: [obstacle[0] * 2.3, obstacle[1] * 2.3, obstacle[2] * 2.3],
         }
       : DEFAULT_WALL,
+    ...(colors ? { lights: linearLights(colors) } : {}),
   };
 }

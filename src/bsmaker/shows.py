@@ -163,7 +163,7 @@ def _long_arcs(ordered: Sequence[Note], a: float, b: float, arcs: Sequence[Arc],
         if any(c.color == hand and abs(c.time_s - head.time_s) < 1e-6 for c in chains):
             continue
         # an arc of this hand that is already under way, unless it is a short one from this very note
-        if any(r.color == hand and r.tail_time_s > head.time_s + 1e-6
+        if any(r.color == hand and r.tail_time_s > head.time_s + 1e-6 and r.time_s < tail.time_s - 1e-6
                and (abs(r.time_s - head.time_s) > 1e-6 or r.tail_time_s >= tail.time_s - 1e-6)
                for r in arcs):
             continue

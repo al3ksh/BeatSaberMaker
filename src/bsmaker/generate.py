@@ -28,7 +28,7 @@ from bsmaker.models.timing.decode import LoadedTiming, TimingCurve, predict_even
 from bsmaker.phrase import plan_rhythm
 from bsmaker.playability.checker import Report, check, exact_events
 from bsmaker.playability.config import PlayabilityConfig
-from bsmaker.playability.layers import check_layers
+from bsmaker.playability.layers import NoteIndex, bomb_mask_ok, bomb_on_arc, check_layers
 from bsmaker.shows import add_shows
 
 MIN_AUDIO_S = 30.0
@@ -369,6 +369,10 @@ def _to_song_time(lv: _BuiltLevel, warp: Warp, bpm: float) -> None:
                 tail_time_s=at(a.tail_time_s), tail_beat=beat(a.tail_time_s))
         for a in slides
     ] for slides in (lv.arcs, lv.chains))
+    # a tempo change can move a bomb nearer to an arc or a swing
+    idx = NoteIndex(lv.notes)
+    lv.bombs = [b for b in lv.bombs if not bomb_on_arc(b, lv.arcs)
+                and bomb_mask_ok(1 << (b.y * 4 + b.x), idx, b.time_s)]
     lv.measured_nps = _measured_nps(lv.notes)
 
 

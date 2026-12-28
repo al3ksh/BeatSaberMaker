@@ -21,6 +21,13 @@ describe("resolveViewerColors", () => {
     expect(hands[1].arc.g).toBeLessThan(hands[0].arc.g / 4);
   });
 
+  it("turns wall and light colors of the map into linear values", () => {
+    const { obstacle, lights } = resolveViewerColors({ obstacle: [0.5, 0, 1], envLeft: [0.5, 0, 1] });
+    expect(obstacle.fill[0]).toBeCloseTo(0.214, 3);
+    expect(lights?.envLeft?.[0]).toBeCloseTo(0.214, 3);
+    expect(lights?.envRight).toBeUndefined();
+  });
+
   it("falls back per hand", () => {
     const { hands } = resolveViewerColors({ right: [0, 1, 0] });
     expect(hands[0].body.getHexString()).toBe("dc142c");

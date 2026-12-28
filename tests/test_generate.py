@@ -757,3 +757,18 @@ def test_moving_beat_that_does_not_flatten_falls_back(models, tmp_path, monkeypa
     monkeypatch.setattr(G, "follow_beat", lambda audio: Warp(clock, clock, 120.0))
     res = _gen(models, write_audio(tmp_path / "song.wav"), tmp_path / "out")
     assert not res.grid_steady and any("no steady beat" in w for w in res.warnings)
+
+
+def test_tempo_change_drops_a_bomb_that_lands_on_an_arc():
+    from types import SimpleNamespace
+
+    from bsmaker.formats.model import Arc
+    from bsmaker.playability.layers import bomb_on_arc
+
+    arc = Arc(10.0, 20.0, 0, 1, 1, 8, 12.0, 24.0, 1, 1, 8)
+    near, far = Bomb(12.16, 24.32, 1, 1), Bomb(14.0, 28.0, 1, 1)
+    assert not bomb_on_arc(near, [arc])
+    lv = SimpleNamespace(notes=[], bombs=[near, far], obstacles=[], arcs=[arc], chains=[], measured_nps=0.0)
+    warp = SimpleNamespace(to_song=lambda t: t / 1.15)  # the song runs faster here
+    G._to_song_time(lv, warp, 120.0)
+    assert [round(b.time_s, 3) for b in lv.bombs] == [round(14.0 / 1.15, 3)]

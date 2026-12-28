@@ -176,3 +176,10 @@ def test_no_bomb_and_no_inner_wall_along_a_show_arc():
     inner, outer = Obstacle(31.0, 62.0, 0.2, 0.4, 3, 0, 1, 5), Obstacle(31.0, 62.0, 0.2, 0.4, 4, 0, 1, 5)
     r = run(notes, mel(), bombs=bombs, obstacles=[inner, outer])
     assert len(r.arcs) == 2 and r.bombs == [] and r.obstacles == [outer]
+
+
+@pytest.mark.parametrize("start", [32.0, 50.0])
+def test_a_later_arc_of_the_same_hand_does_not_stop_a_show_arc(start):
+    later = [Arc(start, start * 2, c, 1 + c, 0, 1, start + 0.5, start * 2 + 1, 1 + c, 0, 1) for c in (0, 1)]
+    r = run(song([(30.0, 32.0)]), mel(), arcs=later)
+    assert sorted(a.color for a in r.arcs if a.time_s == 30.0) == [0, 1]
