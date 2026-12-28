@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from bsmaker.formats.events import FRAMES_PER_SECOND
-from bsmaker.formats.model import Bomb, Layers, Note, Obstacle
+from bsmaker.formats.model import Arc, Bomb, Layers, Note, Obstacle
 from bsmaker.motifs import _MOTIFS, add_motifs
 from bsmaker.playability.layers import check_layers, wall_cells
 from bsmaker.shows import MIN_WALL_STEP_S, Show
@@ -21,7 +21,7 @@ def mel(level=1.0):
 
 
 def run(notes, nps=2.0, level=3, seed=0, bpm=BPM, **layers):
-    return add_motifs(notes, mel(), bpm, 0.0, DURATION, level, seed, nps, **layers)
+    return add_motifs(notes, mel(), bpm, 0.0, DURATION, level, seed, 0.8, nps, **layers)
 
 
 def times(walls):
@@ -45,13 +45,25 @@ def test_rules_hold_and_the_middle_stays_free(bpm, columns):
 def test_calm_maps_get_more_walls_than_dense_ones():
     per_minute = [np.mean([len(run(song(), nps=nps, seed=s)[0]) for s in range(20)]) / 2 for nps in (1.5, 4.0, 8.0)]
     assert per_minute[0] > per_minute[1] > per_minute[2]
-    assert 25 <= per_minute[0] <= 55 and 6 <= per_minute[2] <= 22
+    assert 40 <= per_minute[0] <= 62 and 16 <= per_minute[2] <= 30
 
 
 def test_outer_columns_only_when_empty_and_calm():
-    assert any(w.x in (0, 3) for w in run(song(), nps=2.0)[0])
+    inner = [w for s in range(5) for w in run(song(), nps=2.0, seed=s)[0] if w.x in (0, 3)]
+    assert inner and all(w.h <= 2 for w in inner)
     assert all(w.x in (-1, 4) for w in run(song(columns=(0, 3)), nps=2.0)[0])
     assert all(w.x in (-1, 4) for w in run(song(), nps=7.0)[0])
+
+
+@pytest.mark.parametrize("bpm", [60.0, 90.0, 150.0, 218.0, 224.0])
+def test_walls_per_minute_do_not_depend_on_the_tempo(bpm):
+    count = np.mean([len(run(song(bpm=bpm), nps=3.0, level=2, seed=s, bpm=bpm)[0]) for s in range(10)]) / 2
+    assert 28 <= count <= 45
+
+
+def test_an_arc_keeps_the_walls_outside():
+    arcs = [Arc(t, t * 2, 0, 1, 0, 1, t + 4.0, t * 2 + 8, 1, 0, 0) for t in np.arange(0.0, DURATION, 4.0)]
+    assert all(w.x in (-1, 4) for s in range(5) for w in run(song(), seed=s, arcs=arcs)[0])
 
 
 def test_a_bomb_in_the_way_moves_the_walls_outside():
@@ -79,7 +91,7 @@ def test_silence_level_zero_and_too_few_notes_change_nothing():
     assert run(song()[:1]) == ([], 0)
     quiet = mel()
     quiet[int(60 * FRAMES_PER_SECOND):] = -9.0
-    walls, _ = add_motifs(song(), quiet, BPM, 0.0, DURATION, 3, 0, 2.0)
+    walls, _ = add_motifs(song(), quiet, BPM, 0.0, DURATION, 3, 0, 0.8, 2.0)
     assert walls and max(w.time_s for w in walls) < 60.0
 
 

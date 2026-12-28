@@ -45,7 +45,7 @@ ARC_MAX_SHIFT = 2  # columns between head and tail
 _FAR_COLUMN = (3, 0)  # per hand: no holding the arm across the body
 
 MIN_BOMB_STEP_S = 0.22
-MIN_WALL_STEP_S = 0.14
+MIN_WALL_STEP_S = 0.165  # 0.14 s even where a tempo change squeezes it by 1.15
 MAX_STEP_S = 0.8  # slower than this no longer looks like a rhythm
 MIN_SLOTS = 3
 MIN_LONG_S = 1.0  # a single long wall has to last this long
@@ -99,6 +99,7 @@ _PATTERNS = {
 _OUTSIDE = ("rails", "handover", "low_wave", "ribbons", "stairs", "countdown")  # beside the note columns
 _RAIL_HEIGHTS = (1, 2, 5)
 _COUNTDOWN = (1, 1, 1, 1, 2, 2, 4, 4, 4, 4)  # gaps from the last wall back, in the shortest step
+COUNTDOWN_GAP_S = 1.0
 _STYLE_ENERGY = {"speed": 0.15, "challenge": 0.15, "tech": 0.05, "dance": -0.05, "accuracy": -0.1}
 _STYLE_LIKES = {"tech": ("zipper", "corridor", "countdown"), "dance": ("ribbons", "low_wave", "handover"),
                 "speed": ("pulses", "gates", "zipper"), "accuracy": ("rails", "canopy", "stairs")}
@@ -272,9 +273,7 @@ def _pattern_walls(name: str, t0: float, t1: float, step_s: float, beat_s: float
             return out
         walls = [(grid[-1], share * least)]
         for steps in _COUNTDOWN:
-            gap_s = steps * least
-            while gap_s > MAX_STEP_S:
-                gap_s /= 2
+            gap_s = steps * least if steps * least <= COUNTDOWN_GAP_S else 3 * least
             if walls[-1][0] - gap_s < t0:
                 break
             walls.append((walls[-1][0] - gap_s, min(share * gap_s, COUNTDOWN_MAX_S)))
@@ -340,8 +339,8 @@ def add_shows(notes: Sequence[Note], mel: np.ndarray, bpm: float, offset_s: floa
 
     for a, b in _breaks(idx.times, duration_s, level, sound):
         _, loudness, rising = sound.describe(a, b)
-        # duck walls are gameplay: they stay, and nothing else joins them
-        if any(o.w > 2 and _overlaps(o.time_s, o.time_s + o.duration_s, a, b) for o in obstacles):
+        # walls in the middle are gameplay: they stay, and nothing else joins them
+        if any({x for x, _ in wall_cells(o)} & {1, 2} and _overlaps(o.time_s, o.time_s + o.duration_s, a, b) for o in obstacles):
             continue
         energy = 0.75 * base_energy + 0.25 * loudness
         under_arc = any(_overlaps(r.time_s, r.tail_time_s, a + 0.2, b - 0.2) for r in arcs)

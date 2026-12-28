@@ -14,6 +14,7 @@ from bsmaker.audio.decode import SAMPLE_RATE, decode_mono
 from bsmaker.audio.follow import Warp, follow_beat, settle
 from bsmaker.audio.mel import log_mel
 from bsmaker.data.stats import lookup
+from bsmaker.dodges import add_dodges
 from bsmaker.errors import GenerateCancelled
 from bsmaker.flow_rules import FlowReport, apply_flow, final_flow_ok
 from bsmaker.formats.events import to_events
@@ -534,12 +535,19 @@ def generate_map(
     densest = max(built, key=lambda lv: (lv.measured_nps, _RANK_ORDER[lv.rank]))
     for i, lv in enumerate(built):
         _check_cancel(is_cancelled)
-        decor_level = auto_ornaments_level(lv.target_nps) if ornaments is None else ornaments
+        # dense maps get no arcs on their own, but human ones still have some walls
+        decor_level = max(auto_ornaments_level(lv.target_nps), 1) if ornaments is None else ornaments
         lv.obstacles, lv.bombs, lv.decor_report = generate_decor(
             models, mel, lv.notes, lv.target_nps, base_grid.bpm, duration_s,
             decor_level, layer_stats, seed, device, arcs=lv.arcs, chains=lv.chains,
             is_cancelled=is_cancelled,
         )
+        dodged = add_dodges(
+            lv.notes, mel, base_grid.bpm, lv.grid.offset_s, duration_s, decor_level, seed,
+            reaction_time(lv.target_nps), lv.target_nps, arcs=lv.arcs, chains=lv.chains,
+            obstacles=lv.obstacles, bombs=lv.bombs,
+        )
+        lv.obstacles, lv.bombs = dodged.obstacles, dodged.bombs
         shown = add_shows(
             lv.notes, mel, base_grid.bpm, lv.grid.offset_s, duration_s, decor_level, seed,
             reaction_time(lv.target_nps), lv.target_nps, styles, arcs=lv.arcs, chains=lv.chains,
@@ -549,13 +557,13 @@ def generate_map(
         lv.arcs = soften_arcs(lv.arcs, lv.target_nps, base_grid.bpm)
         lv.obstacles, motifs = add_motifs(
             lv.notes, mel, base_grid.bpm, lv.grid.offset_s, duration_s, decor_level, seed,
-            lv.target_nps, styles, arcs=lv.arcs, chains=lv.chains, obstacles=lv.obstacles,
-            bombs=lv.bombs, shows=shown.shows,
+            reaction_time(lv.target_nps), lv.target_nps, styles, arcs=lv.arcs, chains=lv.chains,
+            obstacles=lv.obstacles, bombs=lv.bombs, shows=(*dodged.shows, *shown.shows),
         )
         kinds = [show.kind for show in shown.shows]
         lv.decor_report = {**lv.decor_report, **{f"shows_{k}": kinds.count(k)
                                                  for k in ("arcs", "walls", "bombs")},
-                           "motifs": motifs}
+                           "motifs": motifs, "dodges": len(dodged.shows)}
         tracker.emit("layers", 80 + int(round(6 * (i + 1) / len(built))))
     decor_rep = _merge_decor_reports([lv.decor_report for lv in built])
 

@@ -8,7 +8,7 @@ from bsmaker.formats.events import FRAMES_PER_SECOND
 from bsmaker.formats.model import Arc, Bomb, Chain, Layers, Note, Obstacle
 from bsmaker.playability.layers import check_layers, wall_cells
 from bsmaker.shows import (
-    _PATTERNS, _TUNNELS, MAX_STEP_S, MIN_BREAK_S, MIN_WALL_STEP_S, SHOW_SPACING_S, Sound, _pattern_walls,
+    _PATTERNS, _TUNNELS, COUNTDOWN_GAP_S, MAX_STEP_S, MIN_BREAK_S, MIN_WALL_STEP_S, SHOW_SPACING_S, Sound, _pattern_walls,
     add_shows, map_energy)
 
 BPM = 120.0
@@ -274,7 +274,7 @@ def test_patterns_keep_their_shape_at_any_tempo(bpm):
     walls = _pattern_walls("countdown", 0.0, 8.0, beat_s, beat_s, 0.0, sound, rng)
     t = sorted({w[0] for w in walls})
     gaps = [b - a for a, b in zip(t, t[1:])]
-    assert gaps[0] > 1.9 * gaps[-1] and max(gaps) <= MAX_STEP_S + 1e-6 and min(gaps) >= MIN_WALL_STEP_S - 1e-6
+    assert gaps[0] > 2.9 * gaps[-1] and max(gaps) <= COUNTDOWN_GAP_S + 1e-6 and min(gaps) >= MIN_WALL_STEP_S - 1e-6
     assert all(a[2] <= g for a, g in zip(sorted(walls)[::2], gaps))
     for name in ("canopy", "gates"):
         t = sorted({w[0] for w in _pattern_walls(name, 0.0, 6.0, 0.8, beat_s, 0.0, sound, rng)})

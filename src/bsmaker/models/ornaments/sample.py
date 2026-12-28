@@ -104,12 +104,14 @@ def snap_arc_tail(arc: Arc, notes: Sequence[Note]) -> Arc:
 
 # Newest official maps (OST 9) draw short arcs flatter, the more so the sparser the map.
 SOFT_MAX_BEATS = 2.05
+SOFT_MIN_S, SOFT_MAX_S = 1.0, 1.5  # the arcs of a show are longer
 
 
 def soften_arcs(arcs: Sequence[Arc], nps: float, bpm: float) -> list[Arc]:
     """Shorten the control points of short arcs; long arcs keep the full curve."""
     mu = 0.5 if nps < 3 else 0.6 if nps < 5 else 0.7
-    max_s = SOFT_MAX_BEATS * 60.0 / bpm
+    beats_s = SOFT_MAX_BEATS * felt_beat_s(bpm) if bpm > 0 else 0.0
+    max_s = min(max(beats_s, SOFT_MIN_S), SOFT_MAX_S)
     return [replace(a, mu=mu, tmu=mu) if a.tail_time_s - a.time_s <= max_s + 1e-6 else a
             for a in arcs]
 
