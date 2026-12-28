@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { LANE_WIDTH } from "../geometry";
+import { LANE_WIDTH, NOTE_SIZE } from "../geometry";
 
 /** Height of the mirror floor. */
 export const MIRROR_Y = 0;
@@ -37,10 +37,10 @@ const MIRROR_GLSL = /* glsl */ `
     gl_FragDepth = clip.z / clip.w * 0.5 + 0.5;
     vec3 look = normalize(cameraPosition - hit);
     float glance = pow(1.0 - clamp(look.y, 0.0, 1.0), 3.0);
-    // the image fades the further the thing stands above the floor
-    float fade = exp(-(${MIRROR_Y.toFixed(3)} - world.y) * 0.055);
+    // a dull floor: the image is lost a few metres above it
+    float fade = exp(-(${MIRROR_Y.toFixed(3)} - world.y) * 0.3);
     float edge = 1.0 - smoothstep(uMirrorHalf * 0.72, uMirrorHalf, abs(hit.x)) * step(2.0, uMirrorHalf);
-    return (0.1 + 0.62 * glance) * fade * edge;
+    return (0.08 + 0.4 * glance) * fade * edge;
   }
 `;
 
@@ -132,12 +132,25 @@ export function createSolidMaterial(air: AirUniforms, surface = false): THREE.Sh
   });
 }
 
+/** How thick a light looks: far ones are drawn thicker than they are, or they would be hairlines. */
+const TUBE_SIZE_GLSL = /* glsl */ `
+  uniform float uPixel;  // size of a pixel one metre away
+  float tubeRadius(float r, float dist) { return max(r * 1.7 + dist * 0.0011, uPixel * dist * 0.75); }
+  float tubeHalo(float r, float dist) { return 0.16 + r * 13.0 + dist * 0.014; }
+`;
+
+/** Width of the smear in the floor of something this high above it. */
+const BLUR_GLSL = /* glsl */ `
+  float blurAt(float height) { return 0.05 + min(height, 7.0) * 0.13; }
+`;
+
 const TUBE_VERTEX = /* glsl */ `
+  ${TUBE_SIZE_GLSL}
+  ${BLUR_GLSL}
   attribute vec3 aStart;
   attribute vec3 aEnd;
   attribute vec4 aLight; // colour, brightness
   attribute float aRadius;
-  uniform float uPixel;  // size of a pixel one metre away
   uniform float uFlip;
   varying vec3 vAt;      // past the first end, past the second end, across the tube
   varying vec3 vView;
@@ -172,7 +185,9 @@ const TUBE_VERTEX = /* glsl */ `
     across = normalize(across);
 
     float dist = length(p);
-    float reach = max(aRadius, uPixel * dist * 0.75) + 0.1 + aRadius * 9.0 + dist * 0.006;
+    float reach = tubeRadius(aRadius, dist) * 1.1 + tubeHalo(aRadius, dist);
+    // the image in the floor is smeared, the more the higher the thing stands
+    if (uFlip > 0.5) reach += blurAt(max(max(-s.y, -e.y), 0.0)) * 2.4;
     float run = atEnd ? len + reach : -reach;
     // an end made by the cut gets no rounded cap
     vAt = vec3(cutA ? -1e4 : -run, cutB ? -1e4 : run - len, position.y * reach);
@@ -185,8 +200,8 @@ const TUBE_VERTEX = /* glsl */ `
 `;
 
 const tubeFragment = (mirror: boolean) => /* glsl */ `
-  ${mirror ? MIRROR_GLSL : ""}
-  uniform float uPixel;
+  ${TUBE_SIZE_GLSL}
+  ${mirror ? MIRROR_GLSL + BLUR_GLSL : ""}
   varying vec3 vAt;
   varying vec3 vView;
   varying float vTube;
@@ -196,20 +211,25 @@ const tubeFragment = (mirror: boolean) => /* glsl */ `
   void main() {
     ${mirror ? "float image = mirrored(vWorld); // first: most of the image is off the floor" : ""}
     float dist = length(vView);
-    // a far tube is drawn at least a pixel wide and dimmer instead of flickering
-    float radius = max(vTube, uPixel * dist * 0.75);
-    float thin = clamp(vTube / radius, 0.35, 1.0);
-    float halo = 0.1 + vTube * 9.0 + dist * 0.006;
+    float radius = tubeRadius(vTube, dist);
     float d = length(vec2(max(max(vAt.x, vAt.y), 0.0), vAt.z));
-    float core = 1.0 - smoothstep(radius * 0.7, radius * 1.1, d);
+    float power = vLight.w;
+    ${mirror ? `
+    float blur = blurAt(-vWorld.y);
+    float wide = radius + blur;
+    // as much light as the tube has, spread over the smear
+    vec3 col = vLight.rgb * power * exp(-d * d / (wide * wide) * 1.6) * (radius * 2.2 + 0.05) / wide * 1.5 * image;
+    ` : `
+    float halo = tubeHalo(vTube, dist);
+    float core = 1.0 - smoothstep(radius * 0.55, radius * 1.1, d);
     float g = clamp(1.0 - (d - radius * 0.5) / halo, 0.0, 1.0);
     float glow = g * g * g * (0.35 + 0.65 * g);
-    float power = vLight.w;
     // hot in the middle, coloured around it
-    vec3 hot = mix(vLight.rgb, vec3(1.0), 0.62 * min(power, 1.0));
-    vec3 col = hot * core * thin * (0.55 + 1.35 * power) + vLight.rgb * glow * 0.3 * power;
-    col *= 1.0 - smoothstep(24.0, 100.0, dist) * 0.66;
-    ${mirror ? "col *= image;" : ""}
+    float heart = 1.0 - smoothstep(0.0, radius, d);
+    vec3 hot = mix(vLight.rgb, vec3(1.0), (0.2 + 0.5 * heart) * min(power, 1.0));
+    vec3 col = hot * core * (0.55 + 1.2 * power) + vLight.rgb * glow * 0.34 * power;
+    `}
+    col *= 1.0 - smoothstep(30.0, 110.0, dist) * 0.55;
     gl_FragColor = vec4(col, 1.0);
     #include <colorspace_fragment>
   }
@@ -232,22 +252,24 @@ export function createTubeMaterial(mirror: boolean): THREE.ShaderMaterial {
   });
 }
 
-/** The image of the notes in the floor; shares the notes' instances. */
+/** The image of the notes in the floor: a soft patch of their colour. A flat square on the notes' instances. */
 export function createMirroredNoteMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
       uMirrorHalf: { value: 1.34 },
     },
     vertexShader: /* glsl */ `
+      ${BLUR_GLSL}
       varying vec3 vWorld;
-      varying vec3 vNormalW;
+      varying vec2 vAt;
+      varying float vBlur;
       varying vec3 vTint;
       void main() {
-        vec4 world = instanceMatrix * vec4(position, 1.0);
+        vBlur = blurAt(max(instanceMatrix[3].y, 0.0));
+        vAt = position.xy * (${(NOTE_SIZE / 2).toFixed(3)} + vBlur * 1.5);
+        vec4 world = instanceMatrix * vec4(vAt, 0.0, 1.0);
         world.y = -world.y;
         vWorld = world.xyz;
-        vNormalW = mat3(instanceMatrix) * normal;
-        vNormalW.y = -vNormalW.y;
         vTint = instanceColor;
         gl_Position = projectionMatrix * viewMatrix * world;
       }
@@ -255,21 +277,23 @@ export function createMirroredNoteMaterial(): THREE.ShaderMaterial {
     fragmentShader: /* glsl */ `
       ${MIRROR_GLSL}
       varying vec3 vWorld;
-      varying vec3 vNormalW;
+      varying vec2 vAt;
+      varying float vBlur;
       varying vec3 vTint;
       void main() {
+        float image = mirrored(vWorld);
         float far = 1.0 - smoothstep(14.0, 60.0, length(cameraPosition - vWorld));
-        float low = exp(vWorld.y * 0.75);
-        float shade = 0.4 + 0.6 * abs(normalize(vNormalW).z);
-        gl_FragColor = vec4(vTint * shade * low * far * mirrored(vWorld) * 1.5, 1.0);
+        vec2 q = abs(vAt) - vec2(${(NOTE_SIZE / 2).toFixed(3)} - vBlur * 0.5);
+        float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+        float patch_ = 1.0 - smoothstep(-vBlur * 0.6, vBlur * 1.6, d);
+        gl_FragColor = vec4(vTint * patch_ * far * image * 1.25, 1.0);
         #include <colorspace_fragment>
       }
     `,
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    // drawn upside down, so front faces come out turned the other way
-    side: THREE.BackSide,
+    side: THREE.DoubleSide,
     toneMapped: false,
   });
 }

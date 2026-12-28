@@ -101,6 +101,7 @@ export function NotesLayer({
   const cutFaceGeo = useMemo(() => new THREE.PlaneGeometry(NOTE_SIZE * 0.84, NOTE_SIZE * 0.84), []);
   const cutFlashGeo = useMemo(() => new THREE.PlaneGeometry(0.62, 0.62), []);
   const cutSparkGeo = useMemo(() => new THREE.BoxGeometry(0.016, 0.09, 0.016), []);
+  const imageGeo = useMemo(() => new THREE.PlaneGeometry(2, 2), []);
   const imageMat = useMemo(() => createMirroredNoteMaterial(), []);
   const glowTex = useMemo(() => createSoftGlowTexture(), []);
 
@@ -122,6 +123,7 @@ export function NotesLayer({
     }
     return () => {
       imageMat.dispose();
+      imageGeo.dispose();
       bodyGeo.dispose();
       arrowGeo.dispose();
       dotGeo.dispose();
@@ -131,7 +133,7 @@ export function NotesLayer({
       cutSparkGeo.dispose();
       glowTex.dispose();
     };
-  }, [bodyGeo, arrowGeo, dotGeo, cutHalfGeo, cutFaceGeo, cutFlashGeo, cutSparkGeo, glowTex, imageMat]);
+  }, [bodyGeo, arrowGeo, dotGeo, cutHalfGeo, cutFaceGeo, cutFlashGeo, cutSparkGeo, glowTex, imageGeo, imageMat]);
 
   const dummy = useMemo(() => {
     const o = new THREE.Object3D();
@@ -251,14 +253,15 @@ export function NotesLayer({
 
       // Two halves: split along the cut line, fly apart with per-note speed, tumble and drop
       if (cutHalfMesh && halfCount + 1 < MAX_CUT_HALVES) {
-        const shrink = Math.max(0.02, 0.94 * (1 - p) ** 1.9);
-        const fall = (0.2 + r1 * 0.3) * p * p;
+        // whole halves fly off; gone before they cover the next blocks
+        const shrink = Math.max(0.01, 0.94 * (1 - Math.max(0, (p - 0.2) / 0.8) ** 1.7));
+        const fall = (0.35 + r1 * 0.35) * p * p;
         const zCut = -0.02 - easeOut * (0.06 + r2 * 0.16);
         // Whole-note drift along the swing direction
         const drift = (r3 - 0.5) * 0.14 * easeOut;
         for (let side = -1; side <= 1; side += 2) {
           const rs = side < 0 ? r4 : r5;
-          const open = 0.01 + easeOut * (0.05 + rs * 0.1);
+          const open = 0.01 + easeOut * (0.3 + rs * 0.25);
           const off = (HALF_OFFSET + open) * side;
           dummy.position.set(
             wx + perpX * off + cutX * drift,
@@ -325,7 +328,7 @@ export function NotesLayer({
             -0.02 - easeOut * 0.08,
           );
           dummy.rotation.set(0, 0, Math.atan2(dy, dx) - Math.PI / 2);
-          dummy.scale.set(1, Math.max(0.25, 1.3 - p), 1);
+          dummy.scale.set(1 - p, 1.2 * (1 - p), 1 - p);
           dummy.updateMatrix();
           cutSparkMesh.setMatrixAt(sparkCount, dummy.matrix);
           tmpColor.copy(glowColor).lerp(WHITE, 0.2).multiplyScalar(fadeOut * 1.5);
@@ -385,7 +388,7 @@ export function NotesLayer({
     <group>
       <instancedMesh
         ref={imageMeshRef}
-        args={[bodyGeo, imageMat, MAX_NOTE_INSTANCES]}
+        args={[imageGeo, imageMat, MAX_NOTE_INSTANCES]}
         count={0}
         frustumCulled={false}
         renderOrder={1}
