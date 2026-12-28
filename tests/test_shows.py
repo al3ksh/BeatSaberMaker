@@ -80,11 +80,13 @@ def test_long_arc_joins_the_notes_around_the_break():
     assert {(a.color, a.time_s, a.tail_time_s) for a in r.arcs} == {(0, 30.0, 32.0), (1, 30.0, 32.0)}
 
 
-@pytest.mark.parametrize("case", ["dots", "chain", "one_hand_stops_early", "too_long"])
+@pytest.mark.parametrize("case", ["dots", "chain", "far_side", "one_hand_stops_early", "too_long"])
 def test_no_arc_where_it_does_not_fit(case):
     end = 36.0 if case == "too_long" else 32.0
     notes = song([(30.0, end)], dots=case == "dots")
     chains = []
+    if case == "far_side":
+        notes = [note(n.time_s, n.color, x=3 - 3 * n.color) if n.time_s == 30.0 else n for n in notes]
     if case == "chain":
         chains = [Chain(30.0, 60.0, c, 1 + c, 0, 1, 30.1, 60.2, 1 + c, 0, 3, 1.0) for c in (0, 1)]
     if case == "one_hand_stops_early":

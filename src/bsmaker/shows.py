@@ -37,6 +37,7 @@ ARC_MIN_S = 1.8
 ARC_MAX_S = 5.0
 ARC_HAND_LAG_S = 0.5  # the arc's own hand stops and starts this close to the break
 ARC_MAX_SHIFT = 2  # columns between head and tail
+_FAR_COLUMN = (3, 0)  # per hand: no holding the arm across the body
 
 MIN_STEP_S = 0.22
 MIN_SLOTS = 3
@@ -156,7 +157,8 @@ def _long_arcs(ordered: Sequence[Note], a: float, b: float, arcs: Sequence[Arc],
         length = tail.time_s - head.time_s
         if (head.time_s < a - ARC_HAND_LAG_S or tail.time_s > b + ARC_HAND_LAG_S
                 or not ARC_MIN_S <= length <= ARC_MAX_S
-                or head.direction == 8 or abs(tail.x - head.x) > ARC_MAX_SHIFT):
+                or head.direction == 8 or abs(tail.x - head.x) > ARC_MAX_SHIFT
+                or _FAR_COLUMN[hand] in (head.x, tail.x)):
             continue
         if any(c.color == hand and abs(c.time_s - head.time_s) < 1e-6 for c in chains):
             continue
