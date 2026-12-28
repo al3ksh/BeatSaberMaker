@@ -99,7 +99,6 @@ _PATTERNS = {
 _OUTSIDE = ("rails", "handover", "low_wave", "ribbons", "stairs", "countdown")  # beside the note columns
 _RAIL_HEIGHTS = (1, 2, 5)
 _COUNTDOWN = (1, 1, 1, 1, 2, 2, 4, 4, 4, 4)  # gaps from the last wall back, in the shortest step
-COUNTDOWN_GAP_S = 1.0
 _STYLE_ENERGY = {"speed": 0.15, "challenge": 0.15, "tech": 0.05, "dance": -0.05, "accuracy": -0.1}
 _STYLE_LIKES = {"tech": ("zipper", "corridor", "countdown"), "dance": ("ribbons", "low_wave", "handover"),
                 "speed": ("pulses", "gates", "zipper"), "accuracy": ("rails", "canopy", "stairs")}
@@ -273,7 +272,7 @@ def _pattern_walls(name: str, t0: float, t1: float, step_s: float, beat_s: float
             return out
         walls = [(grid[-1], share * least)]
         for steps in _COUNTDOWN:
-            gap_s = steps * least if steps * least <= COUNTDOWN_GAP_S else 3 * least
+            gap_s = steps * least
             if walls[-1][0] - gap_s < t0:
                 break
             walls.append((walls[-1][0] - gap_s, min(share * gap_s, COUNTDOWN_MAX_S)))
@@ -318,8 +317,11 @@ def _overlaps(t0: float, t1: float, a: float, b: float) -> bool:
 def add_shows(notes: Sequence[Note], mel: np.ndarray, bpm: float, offset_s: float, duration_s: float,
               level: int, seed: int, reaction_s: float, nps: float, styles: Sequence[str] = (), *,
               arcs: Sequence[Arc] = (), chains: Sequence[Chain] = (),
-              obstacles: Sequence[Obstacle] = (), bombs: Sequence[Bomb] = ()) -> ShowResult:
-    """The given layers with shows added in the breaks. Level 0 returns them unchanged."""
+              obstacles: Sequence[Obstacle] = (), bombs: Sequence[Bomb] = (),
+              keep_clear: Sequence[Show] = ()) -> ShowResult:
+    """The given layers with shows added in the breaks. Level 0 returns them unchanged.
+
+    Breaks that touch a `keep_clear` show (a dodge phrase) stay as they are."""
     arcs, obstacles, bombs = list(arcs), list(obstacles), list(bombs)
     if level <= 0 or bpm <= 0 or len(notes) < 2:
         return ShowResult(arcs, obstacles, bombs)
@@ -341,6 +343,8 @@ def add_shows(notes: Sequence[Note], mel: np.ndarray, bpm: float, offset_s: floa
         _, loudness, rising = sound.describe(a, b)
         # walls in the middle are gameplay: they stay, and nothing else joins them
         if any({x for x, _ in wall_cells(o)} & {1, 2} and _overlaps(o.time_s, o.time_s + o.duration_s, a, b) for o in obstacles):
+            continue
+        if any(_overlaps(s.start_s - ARC_HAND_LAG_S, s.end_s + ARC_HAND_LAG_S, a, b) for s in keep_clear):
             continue
         energy = 0.75 * base_energy + 0.25 * loudness
         under_arc = any(_overlaps(r.time_s, r.tail_time_s, a + 0.2, b - 0.2) for r in arcs)

@@ -515,7 +515,7 @@ def test_multi_level_decor_is_generated_per_level(models, tmp_path, monkeypatch)
 
     monkeypatch.setattr(G, "generate_decor", fake_decor)
     monkeypatch.setattr(  # shows in breaks would add walls of their own
-        G, "add_shows", lambda *a, arcs, chains, obstacles, bombs: ShowResult(arcs, obstacles, bombs))
+        G, "add_shows", lambda *a, arcs, chains, obstacles, bombs, **k: ShowResult(arcs, obstacles, bombs))
     monkeypatch.setattr(G, "add_motifs", lambda *a, obstacles, **k: (obstacles, 0))
     monkeypatch.setattr(G, "add_dodges", lambda *a, obstacles, bombs, **k: DodgeResult(obstacles, bombs))
     res = generate_map(
@@ -774,7 +774,7 @@ def test_tempo_change_drops_a_bomb_that_lands_on_an_arc():
     arc = Arc(10.0, 20.0, 0, 1, 1, 8, 12.0, 24.0, 1, 1, 8)
     near, far = Bomb(12.16, 24.32, 1, 1), Bomb(14.0, 28.0, 1, 1)
     assert not bomb_on_arc(near, [arc])
-    lv = SimpleNamespace(notes=[], bombs=[near, far], obstacles=[], arcs=[arc], chains=[], measured_nps=0.0)
+    lv = SimpleNamespace(notes=[], bombs=[near, far], obstacles=[], arcs=[arc], chains=[], dodges=(), measured_nps=0.0)
     warp = SimpleNamespace(to_song=lambda t: t / 1.15)  # the song runs faster here
     G._to_song_time(lv, warp, 120.0)
     assert [round(b.time_s, 3) for b in lv.bombs] == [round(14.0 / 1.15, 3)]
@@ -790,9 +790,22 @@ def test_tempo_change_drops_chains_and_walls_that_stop_fitting():
     near, far = Obstacle(9.0, 18.0, 0.89, 1.78, 1, 0, 1, 5), Obstacle(12.0, 24.0, 1.0, 2.0, 0, 0, 1, 5)
     assert check_layers(notes, Layers((), (near, far), (), (chain,), (), False, 0)) == []
     lv = SimpleNamespace(notes=notes, bombs=[], obstacles=[near, far], arcs=[], chains=[chain],
-                         measured_nps=0.0)
+                         dodges=(), measured_nps=0.0)
     warp = SimpleNamespace(to_song=lambda t: t / 1.15)
     G._to_song_time(lv, warp, 120.0)
     assert lv.chains == [] and [round(o.time_s, 3) for o in lv.obstacles] == [round(12.0 / 1.15, 3)]
     layers = Layers((), tuple(lv.obstacles), (), tuple(lv.chains), (), False, 0)
     assert check_layers(lv.notes, layers) == []
+
+
+def test_tempo_change_drops_a_dodge_phrase_as_a_whole():
+    from types import SimpleNamespace
+
+    from bsmaker.shows import Show
+
+    walls = [Obstacle(t, t * 2, 0.15, 0.3, x, 0, 1, 5) for t, x in ((20.0, 1), (21.0, 2), (22.0, 1), (40.0, 1), (41.0, 2))]
+    notes = [Note(20.89, 41.78, 2, 0, 1, 1)]  # 0.11 s before the second wall, too near once it runs faster
+    lv = SimpleNamespace(notes=notes, bombs=[], obstacles=walls, arcs=[], chains=[], measured_nps=0.0,
+                         dodges=(Show("dodge", "notes", 20.0, 22.15), Show("dodge", "notes", 40.0, 41.15)))
+    G._to_song_time(lv, SimpleNamespace(to_song=lambda t: t / 1.15), 120.0)
+    assert [round(o.time_s * 1.15) for o in lv.obstacles] == [40, 41]

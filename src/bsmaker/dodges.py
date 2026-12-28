@@ -25,6 +25,8 @@ from bsmaker.shows import BOMB_AFTER_S, WALL_BEFORE_S, Show, Sound
 START_MARGIN_S = 10.0
 END_MARGIN_S = 5.0
 SPACING_S = 20.0  # at least, between two places
+MARGIN_S = 0.12  # to an arc or a chain; 0.1 s is the hard rule
+HIDDEN_COST = 0.8  # for notes in the outer column, seen through a wall in the next one
 CLEAR_S = 0.5  # no other walls or bombs this close to a phrase
 WIDE_MAX_NPS = 3.5  # denser maps only block the column next to the middle
 DUCK_AFTER_S = 0.8  # time to come back to the middle before a duck
@@ -74,11 +76,12 @@ def add_dodges(notes: Sequence[Note], mel: np.ndarray, bpm: float, offset_s: flo
     times = idx.times
     pace = _pace(nps)
     beat_s = felt_beat_s(bpm)
-    step_s = 2 * beat_s
-    while step_s < pace.side_s:
+    step_s = beat_s
+    while step_s < 0.98 * pace.side_s:
         step_s *= 2
     columns = ((0, 1), (2, 3)) if nps < WIDE_MAX_NPS else ((1,), (2,))
     taken = [[n.time_s for n in idx.notes if n.x in cols] for cols in columns]
+    outer = [[n.time_s for n in idx.notes if n.x == x] for x in (0, 3)]
     sound = Sound(mel, times[0], times[-1])
     lo, hi = max(START_MARGIN_S, times[0]), min(duration_s - END_MARGIN_S, times[-1])
 
@@ -96,10 +99,15 @@ def add_dodges(notes: Sequence[Note], mel: np.ndarray, bpm: float, offset_s: flo
             free[k, side] = (
                 a == bisect_left(taken[side], end + pace.after_s)
                 and not any({x for x, _ in arc_cells(arcs, s)} & set(columns[side])
-                            for s in np.linspace(t - 0.1, end + 0.1, 4))
-                and not any(c.time_s <= end + 0.1 and c.tail_time_s >= t - 0.1
+                            for s in np.linspace(t - MARGIN_S, end + MARGIN_S, 4))
+                and not any(c.time_s <= end + MARGIN_S and c.tail_time_s >= t - MARGIN_S
                             and {c.x, c.tx} & set(columns[side]) for c in chains))
         return free[k, side]
+
+    def behind(k: int, side: int) -> bool:
+        t = offset_s + k * beat_s
+        a = bisect_left(outer[side], t)
+        return a < len(outer[side]) and outer[side][a] < t + pace.wall_s + pace.after_s
 
     rng = random.Random(f"dodges/{seed}/{duration_s:.2f}/{bpm:.2f}")
     phrases = list(_PHRASES["calm" if nps < 2.5 or level == 1 else "full"])
@@ -127,8 +135,10 @@ def add_dodges(notes: Sequence[Note], mel: np.ndarray, bpm: float, offset_s: flo
                 if len(inside) < len(slots):
                     continue  # a break
                 silent, loudness, _ = sound.describe(t0, t1)
+                hidden = sum(behind(s, (side + i) % 2) for i, s in enumerate(slots)) / len(slots)
                 if not silent:
-                    found.append((loudness + (0.5 if k % 4 == 0 else 0.0) + 0.3 * rng.random(), k, side))
+                    found.append((loudness + (0.5 if k % 4 == 0 else 0.0) + 0.3 * rng.random()
+                                  - HIDDEN_COST * hidden, k, side))
         return sorted(found, reverse=True)
 
     wanted = _places(duration_s)

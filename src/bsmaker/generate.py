@@ -32,7 +32,7 @@ from bsmaker.playability.checker import Report, check, exact_events
 from bsmaker.playability.config import PlayabilityConfig
 from bsmaker.playability.layers import (NoteIndex, bomb_mask_ok, bomb_on_arc, chain_ok, check_layers,
                                         ornament_points, wall_ok, wall_on_ornament)
-from bsmaker.shows import add_shows
+from bsmaker.shows import Show, add_shows
 
 MIN_AUDIO_S = 30.0
 MIN_EVENTS = 20
@@ -131,6 +131,7 @@ class _BuiltLevel:
     bombs: list[Bomb] = field(default_factory=list)
     decor_report: dict = field(default_factory=dict)
     flow_report: FlowReport | None = None
+    dodges: Sequence[Show] = ()
 
 
 def _merge_decor_reports(reps: list[dict]) -> dict:
@@ -379,7 +380,13 @@ def _to_song_time(lv: _BuiltLevel, warp: Warp, bpm: float) -> None:
     lv.bombs = [b for b in lv.bombs if not bomb_on_arc(b, lv.arcs)
                 and bomb_mask_ok(1 << (b.y * 4 + b.x), idx, b.time_s)]
     points = ornament_points(lv.bombs, lv.arcs, lv.chains)
-    lv.obstacles = [o for o in lv.obstacles if wall_ok(o, idx) and not wall_on_ornament(o, points)]
+    kept = [o for o in lv.obstacles if wall_ok(o, idx) and not wall_on_ornament(o, points)]
+    # a dodge phrase that lost a wall goes as a whole: the sides would no longer alternate
+    for s in lv.dodges:
+        t0, t1 = at(s.start_s) - 1e-6, at(s.end_s) + 1e-6
+        if sum(t0 <= o.time_s <= t1 for o in kept) < sum(t0 <= o.time_s <= t1 for o in lv.obstacles):
+            kept = [o for o in kept if not t0 <= o.time_s <= t1]
+    lv.obstacles = kept
     lv.measured_nps = _measured_nps(lv.notes)
 
 
@@ -547,11 +554,11 @@ def generate_map(
             reaction_time(lv.target_nps), lv.target_nps, arcs=lv.arcs, chains=lv.chains,
             obstacles=lv.obstacles, bombs=lv.bombs,
         )
-        lv.obstacles, lv.bombs = dodged.obstacles, dodged.bombs
+        lv.obstacles, lv.bombs, lv.dodges = dodged.obstacles, dodged.bombs, dodged.shows
         shown = add_shows(
             lv.notes, mel, base_grid.bpm, lv.grid.offset_s, duration_s, decor_level, seed,
             reaction_time(lv.target_nps), lv.target_nps, styles, arcs=lv.arcs, chains=lv.chains,
-            obstacles=lv.obstacles, bombs=lv.bombs,
+            obstacles=lv.obstacles, bombs=lv.bombs, keep_clear=dodged.shows,
         )
         lv.arcs, lv.obstacles, lv.bombs = shown.arcs, shown.obstacles, shown.bombs
         lv.arcs = soften_arcs(lv.arcs, lv.target_nps, base_grid.bpm)

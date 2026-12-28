@@ -102,3 +102,11 @@ def test_same_seed_same_walls_and_every_motif_is_used():
         assert {(y, h, round(size * 0.5, 3)) for _, _, y, h, size in steps} <= shapes
     energies = [(lo, hi) for (lo, hi), _ in _MOTIFS.values()]
     assert all(sum(lo <= e <= hi for lo, hi in energies) >= 3 for e in (0.0, 0.5, 1.0))
+
+
+def test_many_learned_walls_are_thinned_but_shows_keep_theirs():
+    side = [Obstacle(t, t * 2, 0.2, 0.4, 4, 0, 1, 5) for t in np.arange(0.0, DURATION, 0.75)]
+    show = Show("walls", "gates", 50.0, 60.0)
+    walls, count = run(song(), nps=6.0, level=2, obstacles=side, shows=[show])
+    assert count > 0 and len(walls) <= 60
+    assert {o for o in side if 50.0 <= o.time_s <= 60.0} <= set(walls)

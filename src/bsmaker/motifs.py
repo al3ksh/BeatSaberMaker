@@ -31,6 +31,7 @@ INNER_MAX_ENERGY = 0.6  # denser maps keep the note columns clear
 INNER_MAX_HEIGHT = 2  # higher walls hide what comes behind them
 INNER_BEFORE_S = 0.6  # the outer columns have to be empty this long before the motif
 JOIN_S = 0.2  # learned walls this close would run into the motif
+SHOW_CLEAR_S = 0.5  # to a show or a dodge phrase
 MAX_WALL_S = 1.5
 
 # (beat, side, y, h, length in beats); side 0 is the motif's own side, 1 the other one
@@ -101,16 +102,18 @@ def add_motifs(notes: Sequence[Note], mel: np.ndarray, bpm: float, offset_s: flo
 
     minutes = (idx.times[-1] - idx.times[0]) / 60.0
     target = minutes * LEVEL_FACTOR[min(level, 3)] * (CALM_WALLS + (DENSE_WALLS - CALM_WALLS) * energy)
-    count = walls = 0
+    placed: list[tuple[float, float]] = []
+    motif_walls: list[Obstacle] = []
     for _, k in sorted(phrases, reverse=True):
-        if len(obstacles) >= target and walls >= MIN_MOTIF_SHARE * target:
+        if len(obstacles) >= target and len(motif_walls) >= MIN_MOTIF_SHARE * target:
             break
         steps = _MOTIFS[motif_of[k // BLOCK_PHRASES]][1]
         unit = _spread(steps, beat_s) * beat_s
         length = max(s[0] + s[4] for s in steps) * unit
         start = offset_s + (k + 0.5) * phrase_s if length <= phrase_s / 2 + 1e-6 else offset_s + k * phrase_s
         end = start + length
-        if end > idx.times[-1] or any(start - JOIN_S < s.end_s and end + JOIN_S > s.start_s for s in shows):
+        if (end > idx.times[-1] or any(start - SHOW_CLEAR_S < s.end_s and end + SHOW_CLEAR_S > s.start_s for s in shows)
+                or any(start - JOIN_S < b and end + JOIN_S > a for a, b in placed)):
             continue
         near = [o for o in obstacles if o.time_s < end + JOIN_S and o.time_s + o.duration_s > start - JOIN_S]
         if any({x for x, _ in wall_cells(o)} & {1, 2} for o in near):
@@ -128,7 +131,13 @@ def add_motifs(notes: Sequence[Note], mel: np.ndarray, bpm: float, offset_s: flo
         if any(not wall_ok(o, idx) or wall_on_ornament(o, points) for o in made):
             made = [replace(o, x=-1 if o.x == 0 else 4) if o.x in (0, 3) else o for o in made]
         obstacles = [o for o in obstacles if o not in near] + made
-        count += 1
-        walls += len(made)
+        placed.append((start, end))
+        motif_walls += made
+    # too many learned walls: some of them go, in shows and in the middle columns they stay
+    spare = [o for o in obstacles if o not in motif_walls and not {x for x, _ in wall_cells(o)} & {1, 2}
+             and not any(s.start_s <= o.time_s <= s.end_s for s in shows)]
+    if motif_walls and len(obstacles) > target:
+        gone = set(rng.sample(spare, min(len(spare), round(len(obstacles) - target))))
+        obstacles = [o for o in obstacles if o not in gone]
     obstacles.sort(key=lambda o: (o.time_s, o.x, o.y))
-    return obstacles, count
+    return obstacles, len(placed)

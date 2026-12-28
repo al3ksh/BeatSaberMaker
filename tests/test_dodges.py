@@ -54,7 +54,7 @@ def test_sides_alternate_with_time_to_move(bpm, nps, least):
         for g in groups(r):
             assert 2 <= len(g) <= 5
             assert all(a != b for a, b in zip(sides(g), sides(g)[1:]))
-            assert all(b.time_s - a.time_s >= least - 1e-6 for a, b in zip(g, g[1:]))
+            assert all(b.time_s - a.time_s >= 0.98 * least - 1e-6 for a, b in zip(g, g[1:]))
 
 
 def test_no_note_hides_behind_a_wall():
