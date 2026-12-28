@@ -620,6 +620,8 @@ def generate_cmd(
             help="Colour palette id, default (game colours) or auto (default: picked from the song)."),
         swiatla_reguly: bool = typer.Option(
             False, "--swiatla-reguly", help="Force rule-based lightshow instead of models."),
+        sztuka_scian: bool = typer.Option(
+            False, "--sztuka-scian", help="Wall art around the track (needs the Noodle Extensions mod)."),
         timing_ckpt: Path | None = typer.Option(None, "--timing-ckpt", help="Timing checkpoint "
                                                 "(default: <data_dir>/checkpoints/timing/best.pt)."),
         pattern_ckpt: Path | None = typer.Option(None, "--pattern-ckpt", help="Pattern checkpoint "
@@ -702,6 +704,7 @@ def generate_cmd(
             environment=environment,
             colors=colors,
             lights_rules=swiatla_reguly,
+            wall_art=sztuka_scian,
         )
     except (GenerateError, AudioDecodeError, FileExistsError, ValueError, FfmpegMissingError) as e:
         _fail(str(e).splitlines()[0] if str(e) else type(e).__name__)

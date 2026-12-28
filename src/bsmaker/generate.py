@@ -19,7 +19,7 @@ from bsmaker.errors import GenerateCancelled
 from bsmaker.flow_rules import FlowReport, apply_flow, final_flow_ok
 from bsmaker.formats.events import to_events
 from bsmaker.formats.layer_tokens import SUPPORTED_ENVIRONMENTS
-from bsmaker.formats.model import Arc, Bomb, Chain, Layers, Note, Obstacle
+from bsmaker.formats.model import Arc, ArtWall, Bomb, Chain, Layers, Note, Obstacle
 from bsmaker.formats.writer import LevelData, write_map_multi
 from bsmaker.grouplights import build_group_lights, retime
 from bsmaker.layers_generate import LayerModels, generate_decor, generate_lights
@@ -34,6 +34,7 @@ from bsmaker.playability.config import PlayabilityConfig
 from bsmaker.playability.layers import (NoteIndex, bomb_mask_ok, bomb_on_arc, chain_ok, check_layers,
                                         ornament_points, wall_ok, wall_on_ornament)
 from bsmaker.shows import Show, add_shows
+from bsmaker.wallart import add_outer_walls, add_wall_art
 
 MIN_AUDIO_S = 30.0
 MIN_EVENTS = 20
@@ -133,6 +134,7 @@ class _BuiltLevel:
     decor_report: dict = field(default_factory=dict)
     flow_report: FlowReport | None = None
     dodges: Sequence[Show] = ()
+    art: list[ArtWall] = field(default_factory=list)
 
 
 def _merge_decor_reports(reps: list[dict]) -> dict:
@@ -369,6 +371,12 @@ def _to_song_time(lv: _BuiltLevel, warp: Warp, bpm: float) -> None:
                 duration_beats=beat(o.time_s + o.duration_s) - beat(o.time_s))
         for o in lv.obstacles
     ]
+    lv.art = [
+        replace(q, time_s=at(q.time_s), beat=beat(q.time_s),
+                duration_s=at(q.time_s + q.duration_s) - at(q.time_s),
+                duration_beats=beat(q.time_s + q.duration_s) - beat(q.time_s))
+        for q in lv.art
+    ]
     lv.arcs, lv.chains = ([
         replace(a, time_s=at(a.time_s), beat=beat(a.time_s),
                 tail_time_s=at(a.tail_time_s), tail_beat=beat(a.tail_time_s))
@@ -418,6 +426,7 @@ def generate_map(
     layer_models: LayerModels | None = None,
     layer_stats: dict | None = None,
     lights_rules: bool = False,
+    wall_art: bool = False,
     ffmpeg_path: Path | None = None,
     progress: ProgressCallback | None = None,
     is_cancelled: CancelCheck | None = None,
@@ -568,10 +577,26 @@ def generate_map(
             reaction_time(lv.target_nps), lv.target_nps, styles, arcs=lv.arcs, chains=lv.chains,
             obstacles=lv.obstacles, bombs=lv.bombs, shows=(*dodged.shows, *shown.shows),
         )
+        looked_at = (*dodged.shows, *shown.shows)
+        n_outer = n_art = 0
+        if decor_level > 0:
+            outer, _ = add_outer_walls(
+                lv.notes, mel, base_grid.bpm, lv.grid.offset_s, duration_s, decor_level, seed,
+                lv.target_nps, styles, obstacles=lv.obstacles, shows=looked_at,
+            )
+            lv.obstacles = sorted([*lv.obstacles, *outer], key=lambda o: (o.time_s, o.x, o.y))
+            n_outer = len(outer)
+        if wall_art:
+            lv.art, _ = add_wall_art(
+                lv.notes, mel, base_grid.bpm, lv.grid.offset_s, duration_s, seed, lv.target_nps,
+                palette, styles, shows=looked_at,
+            )
+            n_art = len(lv.art)
         kinds = [show.kind for show in shown.shows]
         lv.decor_report = {**lv.decor_report, **{f"shows_{k}": kinds.count(k)
                                                  for k in ("arcs", "walls", "bombs")},
-                           "motifs": motifs, "dodges": len(dodged.shows)}
+                           "motifs": motifs, "dodges": len(dodged.shows),
+                           "outer_walls": n_outer, "art_walls": n_art}
         tracker.emit("layers", 80 + int(round(6 * (i + 1) / len(built))))
     decor_rep = _merge_decor_reports([lv.decor_report for lv in built])
 
@@ -641,6 +666,7 @@ def generate_map(
         LevelData(
             rank=lv.rank, njs=lv.njs, njs_offset=lv.njs_offset, notes=lv.notes,
             bombs=lv.bombs, obstacles=lv.obstacles, arcs=lv.arcs, chains=lv.chains,
+            art=lv.art,
         )
         for lv in built
     ]

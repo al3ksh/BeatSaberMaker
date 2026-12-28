@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from bsmaker.formats.model import Arc, Bomb, Chain, LightEvent, Note, Obstacle
+from bsmaker.formats.model import Arc, ArtWall, Bomb, Chain, LightEvent, Note, Obstacle
 from bsmaker.grouplights import GroupLights
 from bsmaker.looks import RGB, Palette
 
@@ -78,6 +78,7 @@ class LevelData:
     obstacles: Sequence[Obstacle] = ()
     arcs: Sequence[Arc] = ()
     chains: Sequence[Chain] = ()
+    art: Sequence[ArtWall] = ()
 
 
 def _in_grid(x: int, y: int) -> bool:
@@ -100,8 +101,18 @@ def _validate(level: LevelData) -> None:
             raise ValueError(f"{r}: wall {i} has an invalid time or duration: {o}")
         if not o.duration_s > 0 or o.w <= 0:
             raise ValueError(f"{r}: wall {i} needs a positive duration and width: {o}")
-        if not -1 <= o.x <= 4 or not 0 <= o.y <= 2 or not 1 <= o.h <= 5:
+        # over or beside the track, or far out as decoration
+        x_ok = -1 <= o.x <= 4 or (o.x >= -9 and o.x + o.w <= -2) or (o.x >= 6 and o.x + o.w <= 13)
+        if not x_ok or not 0 <= o.y <= 2 or not 1 <= o.h <= 5:
             raise ValueError(f"{r}: wall {i} outside the allowed range: {o}")
+    for i, q in enumerate(level.art):
+        values = (q.duration_s, q.x, q.y, q.w, q.h, q.length, q.angle, *(q.color or ()))
+        if not _time_ok(q.time_s) or not all(math.isfinite(v) for v in values):
+            raise ValueError(f"{r}: art wall {i} has an invalid time or value: {q}")
+        if not (q.duration_s > 0 and q.w > 0 and q.h > 0 and q.length > 0):
+            raise ValueError(f"{r}: art wall {i} needs a positive duration and size: {q}")
+        if q.appear not in ("fade", "pop") or (q.color is not None and len(q.color) != 3):
+            raise ValueError(f"{r}: art wall {i} has an unknown colour or appearance: {q}")
     for i, a in enumerate(level.arcs):
         if not _time_ok(a.time_s) or not _time_ok(a.tail_time_s):
             raise ValueError(f"{r}: arc {i} has an invalid time: {a}")
@@ -127,12 +138,35 @@ def _multiplier(v: float) -> float:
     return 1 if v == 1 else v
 
 
+def _art_json(q: ArtWall, bpm: float) -> dict:
+    def num(v: float) -> float:
+        return round(float(v), 3)
+
+    custom: dict = {"coordinates": [num(q.x), num(q.y)], "size": [num(q.w), num(q.h), num(q.length)]}
+    if num(q.angle):
+        custom["localRotation"] = [0, 0, num(q.angle)]
+    custom["uninteractable"] = True
+    if q.color is not None:
+        custom["color"] = [*(num(c) for c in q.color), 1]
+    animation: dict = {"dissolve": [[0, 0], [1, 0.12]]}
+    if q.appear == "pop":
+        animation["scale"] = [[0.05, 1, 1, 0.25], [1, 1, 1, 0.42, "easeOutBack"]]
+    custom["animation"] = animation
+    return {"b": num(q.time_s * bpm / 60.0), "x": 0, "y": 0, "d": num(q.duration_s * bpm / 60.0),
+            "w": 1, "h": 1, "customData": custom}
+
+
 def _difficulty_json(level: LevelData, bpm: float, lights: Sequence[LightEvent],
                      groups: GroupLights | None = None) -> dict:
     def beat(t: float) -> float:
         return t * bpm / 60.0
 
     ordered = sorted(level.notes, key=lambda n: (n.beat, n.color, n.x, n.y))
+    obstacles = [{"b": beat(o.time_s), "x": o.x, "y": o.y, "d": beat(o.duration_s), "w": o.w, "h": o.h}
+                 for o in sorted(level.obstacles, key=lambda o: (o.time_s, o.x, o.y))]
+    if level.art:
+        obstacles += [_art_json(q, bpm) for q in sorted(level.art, key=lambda q: (q.time_s, q.x, q.y))]
+        obstacles.sort(key=lambda o: o["b"])
     return {
         "version": "3.3.0",
         "bpmEvents": [], "rotationEvents": [],
@@ -140,8 +174,7 @@ def _difficulty_json(level: LevelData, bpm: float, lights: Sequence[LightEvent],
                        for n in ordered],
         "bombNotes": [{"b": beat(b.time_s), "x": b.x, "y": b.y}
                       for b in sorted(level.bombs, key=lambda b: (b.time_s, b.x, b.y))],
-        "obstacles": [{"b": beat(o.time_s), "x": o.x, "y": o.y, "d": beat(o.duration_s), "w": o.w, "h": o.h}
-                      for o in sorted(level.obstacles, key=lambda o: (o.time_s, o.x, o.y))],
+        "obstacles": obstacles,
         "sliders": [{"b": beat(a.time_s), "c": a.color, "x": a.x, "y": a.y, "d": a.d, "mu": _multiplier(a.mu),
                      "tb": beat(a.tail_time_s), "tx": a.tx, "ty": a.ty, "tc": a.td,
                      "tmu": _multiplier(a.tmu), "m": 0}
@@ -260,6 +293,10 @@ def write_map_multi(folder: Path, *, title: str, artist: str, bpm: float, levels
     }
     if colors is not None:
         _apply_colors(info, environment, colors)
+    for lv, beatmap in zip(ordered, info["_difficultyBeatmapSets"][0]["_difficultyBeatmaps"]):
+        if lv.art:  # the colour keys stay beside these
+            beatmap["_customData"] = {**beatmap.get("_customData", {}),
+                                      "_requirements": ["Noodle Extensions"], "_suggestions": ["Chroma"]}
     diffs = {f"{lv.rank}Standard.dat": _difficulty_json(lv, bpm, lights, group_lights) for lv in ordered}
 
     tmp = folder.with_name(folder.name + ".tmp-writing")
