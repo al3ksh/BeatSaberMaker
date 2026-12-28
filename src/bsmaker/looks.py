@@ -37,7 +37,7 @@ PALETTES: tuple[Palette, ...] = (
             boost_left=(1.00, 1.00, 1.00), boost_right=(0.30, 0.70, 1.00),
             wall=(0.55, 0.50, 0.75), weight=25),
     Palette("violet-white", "Light violet + white",
-            left=(0.62, 0.36, 0.95), right=(0.82, 0.82, 0.84),
+            left=(0.67, 0.44, 0.95), right=(0.82, 0.82, 0.84),
             env_left=(0.60, 0.25, 1.00), env_right=(0.75, 0.82, 1.00),
             boost_left=(1.00, 0.45, 0.90), boost_right=(0.45, 0.75, 1.00),
             wall=(0.60, 0.35, 0.90), weight=25),

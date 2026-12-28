@@ -29,8 +29,9 @@ export const ARROW_TINT_DARK = new THREE.Color(0.004, 0.004, 0.006);
 
 const DARK_LUMINANCE = 0.03;
 const BRIGHT_LUMINANCE = 0.6;
-/** Brightest body colour, so that lit white blocks do not bloom over their dark arrow. */
-const MAX_BODY_LUMINANCE = 0.75;
+const DARK_ARC_PEAK = 0.22;
+/** The stage light is dim: white blocks get this much, or they would look grey. No bloom yet. */
+const BRIGHT_BODY_LUMINANCE = 1.7;
 
 const DEFAULT_HANDS: [HandColors, HandColors] = [
   {
@@ -65,11 +66,12 @@ export function resolveHandColors(rgb: MapRgb | undefined, fallback: HandColors)
   const base = dark ? new THREE.Color(0.35, 0.36, 0.42) : body.clone();
   base.multiplyScalar(1 / Math.max(base.r, base.g, base.b));
   const peak = bright ? 1.7 : 2.6;
-  if (lum > MAX_BODY_LUMINANCE) body.multiplyScalar(MAX_BODY_LUMINANCE / lum);
+  if (bright) body.multiplyScalar(BRIGHT_BODY_LUMINANCE / lum);
   return {
     body,
     glow: base.clone().multiplyScalar(peak),
-    arc: base.multiplyScalar(peak),
+    // a dark hand's arc stays dim, or it would look like the arc of a white hand
+    arc: base.multiplyScalar(dark ? DARK_ARC_PEAK : peak),
     dark,
     bright,
   };

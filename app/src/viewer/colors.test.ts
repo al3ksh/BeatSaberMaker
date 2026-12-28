@@ -16,7 +16,9 @@ describe("resolveViewerColors", () => {
     expect(hands[0]).toMatchObject({ bright: true, dark: false });
     expect(hands[1]).toMatchObject({ bright: false, dark: true });
     expect(hands[1].glow.b).toBeGreaterThan(1);
-    expect(hands[0].body.r).toBeLessThan(1);
+    expect(hands[0].body.r).toBeGreaterThan(1); // the stage light is dim, white must not look grey
+    // the arcs of a white and a black hand must not look the same
+    expect(hands[1].arc.g).toBeLessThan(hands[0].arc.g / 4);
   });
 
   it("falls back per hand", () => {
