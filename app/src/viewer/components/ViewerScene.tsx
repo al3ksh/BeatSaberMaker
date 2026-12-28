@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef } from "react";
-import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Environment, Lightformer, OrbitControls } from "@react-three/drei";
+import { Canvas, useFrame } from "@react-three/fiber";
+import { Environment, Lightformer } from "@react-three/drei";
 import { Bloom, EffectComposer, Vignette } from "@react-three/postprocessing";
-import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import type { MapColors } from "../../types";
 import type { ParsedDifficultyData } from "../types";
 import { resolveViewerColors } from "../colors";
 import { jumpStartLayers } from "../motion";
 import { CAMERA_PRESETS, type CameraPreset } from "../geometry";
 import type { ViewerQualityMode } from "../viewerPrefs";
+import { FreeCamera } from "./FreeCamera";
 import { TrackEnvironment } from "./TrackEnvironment";
 import { NotesLayer } from "./NotesLayer";
 import { WallsAndBombsLayer } from "./WallsAndBombsLayer";
@@ -39,36 +39,6 @@ function EnvMapIntensityBridge() {
   return null;
 }
 
-function CameraRig({ preset }: { preset: CameraPreset }) {
-  const { camera } = useThree();
-  const controlsRef = useRef<OrbitControlsImpl>(null);
-
-  useEffect(() => {
-    const cfg = CAMERA_PRESETS[preset];
-    camera.position.set(...cfg.position);
-    if ("fov" in camera && typeof camera.fov === "number") {
-      camera.fov = cfg.fov;
-      camera.updateProjectionMatrix();
-    }
-    if (controlsRef.current) {
-      controlsRef.current.target.set(...cfg.target);
-      controlsRef.current.update();
-    } else {
-      camera.lookAt(...cfg.target);
-    }
-  }, [preset, camera]);
-
-  return (
-    <OrbitControls
-      ref={controlsRef}
-      enableDamping
-      dampingFactor={0.12}
-      minDistance={1.5}
-      maxDistance={32}
-    />
-  );
-}
-
 function FpsProbe() {
   const framesRef = useRef(0);
   const lastSampleRef = useRef(performance.now());
@@ -94,6 +64,8 @@ export interface ViewerSceneProps {
   njs: number;
   halfJumpDurationSec: number;
   cameraPreset: CameraPreset;
+  /** Bumped to put the camera back on the preset. */
+  cameraReset: number;
   qualityMode: ViewerQualityMode;
   getTimeS: () => number;
   children?: React.ReactNode;
@@ -105,6 +77,7 @@ export function ViewerScene({
   njs,
   halfJumpDurationSec,
   cameraPreset,
+  cameraReset,
   qualityMode,
   getTimeS,
   children,
@@ -160,7 +133,7 @@ export function ViewerScene({
 
       <FpsProbe />
       <EnvMapIntensityBridge />
-      <CameraRig preset={cameraPreset} />
+      <FreeCamera preset={cameraPreset} resetKey={cameraReset} />
       <DefaultEnvironmentLights
         lightEvents={difficulty.lightEvents}
         colors={viewerColors.lights}

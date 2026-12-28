@@ -3,8 +3,8 @@ import type { BpmChangePoint, JumpMetrics, TempoMap } from "./types";
 const DEFAULT_NJS_BY_RANK: Record<string, number> = {
   Easy: 10,
   Normal: 10,
-  Hard: 12,
-  Expert: 16,
+  Hard: 10,
+  Expert: 12,
   ExpertPlus: 16,
 };
 

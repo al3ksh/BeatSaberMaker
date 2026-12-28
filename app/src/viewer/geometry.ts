@@ -14,7 +14,7 @@ export interface CameraPresetConfig {
 }
 
 export const CAMERA_PRESETS: Record<CameraPreset, CameraPresetConfig> = {
-  player: { position: [0, 1.75, 2.0], target: [0, 1.2, -8], fov: 70 },
+  player: { position: [0, 1.75, 2.0], target: [0, 1.2, -8], fov: 65 },
   side: { position: [11.2, 2.15, -5.2], target: [0, 1.35, -5.2], fov: 50 },
   top: { position: [0, 18.0, -3.0], target: [0, 1.0, -5.2], fov: 56 },
 };
@@ -73,8 +73,11 @@ export function obstacleBox(x: number, y: number, w: number, h: number): {
 } {
   const width = Math.max(0.2, w * LANE_WIDTH);
   const centerX = (x - 2 + w / 2) * LANE_WIDTH;
-  const bottomY = y <= 0 ? 0.05 : 0.55 + y * ROW_HEIGHT;
-  const height = Math.max(0.4, h * ROW_HEIGHT);
+  // rows are counted from under the bottom lane, so walls of equal y + h end level;
+  // a wall standing on the ground reaches the floor
+  const rowBase = BASE_Y - ROW_HEIGHT / 2;
+  const bottomY = y <= 0 ? 0.05 : rowBase + y * ROW_HEIGHT;
+  const height = Math.max(0.4, rowBase + (y + h) * ROW_HEIGHT - bottomY);
   return {
     centerX,
     width,

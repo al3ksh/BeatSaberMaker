@@ -1,5 +1,6 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { cn } from "../../components/ui/primitives";
+import type { LoopRange } from "../playback";
 
 function formatTooltipTime(sec: number): string {
   const safe = Math.max(0, Number.isFinite(sec) ? sec : 0);
@@ -12,6 +13,9 @@ export interface TimelineScrubberProps {
   currentTime: number;
   duration: number;
   disabled?: boolean;
+  /** Notes per slice of the song, 0..1: the preview strip. */
+  density: readonly number[];
+  loop: LoopRange | null;
   onSeek: (timeSec: number) => void;
 }
 
@@ -19,6 +23,8 @@ export function TimelineScrubber({
   currentTime,
   duration,
   disabled = false,
+  density,
+  loop,
   onSeek,
 }: TimelineScrubberProps) {
   const trackRef = useRef<HTMLDivElement>(null);
@@ -26,18 +32,33 @@ export function TimelineScrubber({
 
   const safeDuration = Math.max(1, duration);
   const progressFrac = Math.max(0, Math.min(1, currentTime / safeDuration));
-  const progressPct = progressFrac * 100;
+  const pct = (sec: number) => `${Math.max(0, Math.min(1, sec / safeDuration)) * 100}%`;
+
+  // one path for the whole strip, so it can be drawn twice (played and ahead) cheaply
+  const bars = useMemo(
+    () =>
+      density
+        .map((v, i) => (v > 0 ? `M${i + 0.1} 100v${-Math.max(8, v * 100)}h0.8v${Math.max(8, v * 100)}z` : ""))
+        .join(""),
+    [density],
+  );
+  const strip = (fill: string) => (
+    <svg
+      className="absolute inset-0 h-full w-full"
+      viewBox={`0 0 ${Math.max(1, density.length)} 100`}
+      preserveAspectRatio="none"
+    >
+      <path d={bars} fill={fill} />
+    </svg>
+  );
 
   function updateHover(clientX: number) {
     const el = trackRef.current;
     if (!el || disabled) return;
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0) return;
-    const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    setHoverFrac(frac);
+    setHoverFrac(Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)));
   }
-
-  const hoverTime = hoverFrac !== null ? hoverFrac * safeDuration : null;
 
   return (
     <div
@@ -45,43 +66,38 @@ export function TimelineScrubber({
       onMouseMove={(e) => updateHover(e.clientX)}
       onMouseLeave={() => setHoverFrac(null)}
       className={cn(
-        "group relative flex-1 min-w-44 h-7 flex items-center select-none",
-        disabled && "opacity-40 pointer-events-none",
+        "relative h-9 w-full shrink-0 select-none rounded border border-[#3d3a47] bg-[#25232c]",
+        disabled && "pointer-events-none opacity-40",
       )}
     >
-      {/* Hover time tooltip */}
-      {hoverTime !== null && hoverFrac !== null && (
+      {hoverFrac !== null && (
         <div
           data-testid="viewer-seek-tooltip"
           style={{ left: `${hoverFrac * 100}%` }}
-          className="pointer-events-none absolute -top-7 -translate-x-1/2 rounded-md bg-zinc-900/95 border border-zinc-700/80 px-1.5 py-0.5 text-[10px] font-mono text-zinc-100 shadow-lg whitespace-nowrap"
+          className="pointer-events-none absolute -top-7 z-10 -translate-x-1/2 whitespace-nowrap rounded border border-[#3d3a47] bg-[#34313e] px-1.5 py-0.5 text-[11px] tabular-nums text-[#f3f1f7]"
         >
-          {formatTooltipTime(hoverTime)}
+          {formatTooltipTime(hoverFrac * safeDuration)}
         </div>
       )}
 
-      {/* Track background */}
-      <div className="relative w-full h-1.5 group-hover:h-2 transition-all rounded-full bg-zinc-800/95 overflow-visible">
-        {/* Hover preview fill */}
-        {hoverFrac !== null && (
-          <div
-            style={{ width: `${hoverFrac * 100}%` }}
-            className="absolute inset-y-0 left-0 rounded-full bg-white/15 pointer-events-none"
-          />
-        )}
-
-        {/* Filled progress */}
+      {loop && (
         <div
-          style={{ width: `${progressPct}%` }}
-          className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-red-500 via-indigo-400 to-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.55)] pointer-events-none"
+          data-testid="viewer-loop-range"
+          style={{ left: pct(loop.start), width: pct(loop.end - loop.start) }}
+          className="pointer-events-none absolute inset-y-0 border-x-2 border-[#e2454c] bg-[#34313e]"
         />
-
-        {/* Thumb */}
-        <div
-          style={{ left: `${progressPct}%` }}
-          className="pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 h-3.5 w-3.5 rounded-full bg-white shadow-[0_0_10px_rgba(96,165,250,0.9)] ring-2 ring-blue-400/50 transition-transform group-hover:scale-115"
-        />
+      )}
+      <div className="pointer-events-none absolute inset-0">{strip("#5b5768")}</div>
+      <div
+        className="pointer-events-none absolute inset-0"
+        style={{ clipPath: `inset(0 ${(1 - progressFrac) * 100}% 0 0)` }}
+      >
+        {strip("#3f9ce2")}
       </div>
+      <div
+        style={{ left: `${progressFrac * 100}%` }}
+        className="pointer-events-none absolute -inset-y-0.5 w-0.5 -translate-x-1/2 bg-white"
+      />
 
       {/* Native range input overlay for drag, keyboard, a11y, and E2E control */}
       <input
@@ -94,7 +110,7 @@ export function TimelineScrubber({
         value={Math.min(currentTime, safeDuration)}
         disabled={disabled}
         onChange={(e) => onSeek(Number(e.target.value))}
-        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer m-0"
+        className="absolute inset-0 m-0 h-full w-full cursor-pointer opacity-0"
       />
     </div>
   );

@@ -57,8 +57,9 @@ export function computeArcControlPoints(
   const k0 = arc.mu * ARC_HANDLE_M;
   const k3 = arc.tmu * ARC_HANDLE_M;
 
-  // Optional lateral bow for midAnchorMode (1=CW, 2=CCW) when head/tail share direction
-  const bow = arc.midAnchorMode === 1 ? 0.35 : arc.midAnchorMode === 2 ? -0.35 : 0;
+  // midAnchorMode (1=CW, 2=CCW) picks the side an arc swings to when it stays in one lane
+  const side = arc.midAnchorMode === 1 ? 1 : arc.midAnchorMode === 2 ? -1 : 0;
+  const bow = arc.x === arc.tx ? side * 0.6 : 0;
 
   const p1: Vec3 = { x: p0.x + headDir.x * k0 + bow, y: p0.y + headDir.y * k0, z: p0.z };
   const p2: Vec3 = { x: p3.x - tailDir.x * k3 + bow, y: p3.y - tailDir.y * k3, z: p3.z };
