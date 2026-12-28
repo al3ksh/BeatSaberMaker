@@ -2,7 +2,7 @@ from collections import Counter
 
 import pytest
 
-from bsmaker.formats.layer_tokens import SUPPORTED_ENVIRONMENTS
+from bsmaker.formats.layer_tokens import SUPPORTED_ENVIRONMENTS, TRAINING_ENVIRONMENTS
 from bsmaker.looks import (
     ENVIRONMENT_WEIGHTS, MIN_HAND_DISTANCE, PALETTES, color_distance, resolve_look, song_key)
 
@@ -26,13 +26,22 @@ def test_palette_is_readable(pal):
 def test_palette_ids_are_unique_and_every_environment_has_a_weight():
     assert len({p.id for p in PALETTES}) == len(PALETTES)
     assert set(ENVIRONMENT_WEIGHTS) == set(SUPPORTED_ENVIRONMENTS)
+    assert max(ENVIRONMENT_WEIGHTS.values()) == ENVIRONMENT_WEIGHTS["DefaultEnvironment"] == 20
+
+
+def test_offering_more_environments_does_not_change_the_training_ones():
+    assert TRAINING_ENVIRONMENTS == (
+        "DefaultEnvironment", "BigMirrorEnvironment", "NiceEnvironment", "TriangleEnvironment",
+        "PanicEnvironment", "OriginsEnvironment", "DragonsEnvironment", "TimbalandEnvironment",
+        "BTSEnvironment", "KaleidoscopeEnvironment")
+    assert set(TRAINING_ENVIRONMENTS) < set(SUPPORTED_ENVIRONMENTS)
 
 
 def test_auto_is_deterministic():
     env, pal = resolve_look("some song", "auto", "auto")
     assert resolve_look("some song", "auto", "auto") == (env, pal)
     # pinned: a changed value means every song gets a new look
-    assert (env, pal.id) == ('OriginsEnvironment', 'violet-white')
+    assert (env, pal.id) == ('FitBeatEnvironment', 'violet-white')
 
 
 def test_auto_varies_and_favours_the_recommended_palettes():
@@ -40,12 +49,15 @@ def test_auto_varies_and_favours_the_recommended_palettes():
     looks = [resolve_look(f"song {i}", "auto", "auto") for i in range(n)]
     envs = Counter(e for e, _ in looks)
     pals = Counter(p.id for _, p in looks)
-    assert set(envs) == set(SUPPORTED_ENVIRONMENTS)
+    assert set(envs) == {e for e, w in ENVIRONMENT_WEIGHTS.items() if w}
+    assert [e for e, w in ENVIRONMENT_WEIGHTS.items() if w < 1] == ["HipHopEnvironment"]
+    assert resolve_look("k", "HipHopEnvironment", "default")[0] == "HipHopEnvironment"
     assert set(pals) == {p.id for p in PALETTES}
     assert 0.45 < (pals["white-black"] + pals["violet-white"]) / n < 0.55
     assert min(pals["white-black"], pals["violet-white"]) > 2 * max(
         c for i, c in pals.items() if i not in ("white-black", "violet-white"))
-    assert 0.17 < envs["DefaultEnvironment"] / n < 0.23
+    assert envs["DefaultEnvironment"] / n == pytest.approx(
+        20 / sum(ENVIRONMENT_WEIGHTS.values()), abs=0.02)
     # the two picks are independent: one environment gets many palettes
     assert len({p.id for e, p in looks if e == "NiceEnvironment"}) == len(PALETTES)
 

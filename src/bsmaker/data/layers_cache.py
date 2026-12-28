@@ -12,7 +12,7 @@ from bsmaker.data.events_cache import EventCache, _atomic_write
 from bsmaker.data.layer_classes import wall_class
 from bsmaker.formats.events import FRAMES_PER_SECOND
 from bsmaker.formats.layer_tokens import (
-    SUPPORTED_ENVIRONMENTS, arc_length_bucket, cells_to_mask, light_event_to_token, wall_to_token)
+    TRAINING_ENVIRONMENTS, arc_length_bucket, cells_to_mask, light_event_to_token, wall_to_token)
 from bsmaker.formats.model import Difficulty
 from bsmaker.formats.reader import read_map
 from bsmaker.formats.tokens import encode_token
@@ -143,7 +143,7 @@ def _process(d: Difficulty | None, env: str, bpm: float, duration_s: float,
              entry_idx: int) -> tuple[dict, dict[str, np.ndarray]]:
     """Record and arrays for one difficulty.
 
-    `lights_ok` = supported environment, no group lighting, and >= 100 light events per minute
+    `lights_ok` = training environment, no group lighting, and >= 100 light events per minute
     counted after tokenising and removing duplicates.
     """
     rec = _empty_record(entry_idx)
@@ -164,7 +164,7 @@ def _process(d: Difficulty | None, env: str, bpm: float, duration_s: float,
     per_min = rec["n_lights"] / (duration_s / 60.0) if duration_s > 0 else 0.0
     # Eligibility: the >= 100 events/min rule counts light events AFTER tokenising and removing
     # duplicates (the events training actually sees), not the raw events in the file.
-    rec["lights_ok"] = (env in SUPPORTED_ENVIRONMENTS and not d.layers.group_lighting
+    rec["lights_ok"] = (env in TRAINING_ENVIRONMENTS and not d.layers.group_lighting
                         and per_min >= MIN_LIGHTS_PER_MIN)
     arrays: dict[str, np.ndarray] = {}
     for keys in _GROUPS.values():

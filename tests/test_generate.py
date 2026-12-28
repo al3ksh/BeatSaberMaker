@@ -809,3 +809,17 @@ def test_tempo_change_drops_a_dodge_phrase_as_a_whole():
                          dodges=(Show("dodge", "notes", 20.0, 22.15), Show("dodge", "notes", 40.0, 41.15)))
     G._to_song_time(lv, SimpleNamespace(to_song=lambda t: t / 1.15), 120.0)
     assert [round(o.time_s * 1.15) for o in lv.obstacles] == [40, 41]
+
+
+def test_group_environment_gets_group_lights(models, tmp_path):
+    audio = write_audio(tmp_path / "My Song.wav", seconds=30.0)
+    res = generate_map(
+        audio, nps=3.0, styles=("tech",), seed=2, out_dir=tmp_path / "out", timing=models[0],
+        pattern=models[1], mask_cfg=MASK, stats=STATS, device="cpu", lights=2,
+        environment="WeaveEnvironment", lights_rules=True,
+    )
+    diff = json.loads(next(res.folder.glob("*Standard.dat")).read_text(encoding="utf-8"))
+    assert diff["lightColorEventBoxGroups"] and diff["lightRotationEventBoxGroups"]
+    assert diff["basicBeatmapEvents"] and diff["useNormalEventsAsCompatibleEvents"] is False
+    m = read_map(res.folder, layers=True)
+    assert not m.problems and m.difficulties[0].layers.group_lighting

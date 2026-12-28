@@ -90,6 +90,17 @@ ENVIRONMENT_WEIGHTS = {
     "PanicEnvironment": 9, "BTSEnvironment": 8, "OriginsEnvironment": 8,
     "TriangleEnvironment": 8, "DragonsEnvironment": 7, "KaleidoscopeEnvironment": 7,
     "TimbalandEnvironment": 7,
+    "FitBeatEnvironment": 7, "BillieEnvironment": 4, "GreenDayEnvironment": 3, "KDAEnvironment": 3,
+    "InterscopeEnvironment": 2, "MonstercatEnvironment": 2, "SkrillexEnvironment": 2,
+    "RocketEnvironment": 2, "LinkinParkEnvironment": 2, "HalloweenEnvironment": 1,
+    # half of Gaga's towers are on event types we do not write
+    "GagaEnvironment": 1, "CrabRaveEnvironment": 1,
+    # group-lit: low until they have been seen in the game
+    "WeaveEnvironment": 2, "PyroEnvironment": 2, "TheWeekndEnvironment": 2, "TheSecondEnvironment": 2,
+    "RockMixtapeEnvironment": 2, "LizzoEnvironment": 1, "Panic2Environment": 1, "Dragons2Environment": 1,
+    "ColliderEnvironment": 1, "EDMEnvironment": 1, "TheRollingStonesEnvironment": 1,
+    "LatticeEnvironment": 1, "DaftPunkEnvironment": 1, "QueenEnvironment": 1, "LinkinPark2Environment": 1,
+    "HipHopEnvironment": 0,  # a single human map to learn from: only when asked for
 }
 
 
