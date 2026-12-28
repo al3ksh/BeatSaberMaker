@@ -23,7 +23,7 @@ export async function isServableMap(
   libraryFolders: string[],
 ): Promise<boolean> {
   const target = folder ? await canonical(folder) : null;
-  if (!target) return false;
+  if (!target || !(await fsp.stat(target)).isDirectory()) return false;
   const root = customLevels ? await canonical(customLevels) : null;
   if (root && target.startsWith(root + path.sep)) return true;
   for (const known of libraryFolders) {
@@ -83,6 +83,10 @@ export class MapServer {
     if (this.closed) return;
 
     const server = this.server?.listening ? this.server : await this.listen();
+    if (this.closed) {
+      server.close();
+      return;
+    }
     this.zip = zip;
     this.route = `/${randomBytes(24).toString("base64url")}/map.zip`;
     this.touch();

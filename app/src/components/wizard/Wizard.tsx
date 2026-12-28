@@ -148,6 +148,10 @@ export function Wizard({
 
   const picked = Boolean(song.sourcePathOrUrl);
 
+  /** The song on the page now, for work that started with another one. */
+  const current = useRef(song.sourcePathOrUrl);
+  current.current = song.sourcePathOrUrl;
+
   const [fromCover, setFromCover] = useState<HandColors | null>(null);
   useEffect(() => {
     let active = true;
@@ -226,6 +230,8 @@ export function Wizard({
       });
       flyToQueue(root.current);
       await left;
+      // Another song was picked meanwhile: this page is its page now.
+      if (current.current !== song.sourcePathOrUrl) return;
       onClearRegenerate();
       setSong(EMPTY_SONG);
       setConfig(PACK_DEFAULT_CONFIG);

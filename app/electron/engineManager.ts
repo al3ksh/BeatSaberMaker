@@ -114,6 +114,7 @@ function waitForProcessExit(proc: ChildProcessWithoutNullStreams, timeoutMs = 20
 
 export class EngineManager {
   private proc: ChildProcessWithoutNullStreams | null = null;
+  private stopping: Promise<void> = Promise.resolve();
   private rl: readline.Interface | null = null;
   private nextId = 1;
   private pending = new Map<string, ActiveJob>();
@@ -347,7 +348,14 @@ export class EngineManager {
     }
   }
 
-  async stop(): Promise<void> {
+  /** Everybody who asks waits until the process is really gone. */
+  stop(): Promise<void> {
+    if (!this.proc) return this.stopping;
+    this.stopping = Promise.all([this.stopping, this.stopProcess()]).then(() => {});
+    return this.stopping;
+  }
+
+  private async stopProcess(): Promise<void> {
     const proc = this.proc;
     if (!proc) {
       return;

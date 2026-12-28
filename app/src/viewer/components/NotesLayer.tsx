@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
@@ -105,7 +105,8 @@ export function NotesLayer({
   const imageMat = useMemo(() => createMirroredNoteMaterial(), []);
   const glowTex = useMemo(() => createSoftGlowTexture(), []);
 
-  useEffect(() => {
+  // Before the first frame: the image's shader needs the colours of the instances.
+  useLayoutEffect(() => {
     const dummyColor = new THREE.Color(1, 1, 1);
     for (const ref of [bodyMeshRef, arrowMeshRef, dotMeshRef, cutHalfMeshRef, cutFaceMeshRef, cutFlashMeshRef, cutSparkMeshRef]) {
       const mesh = ref.current;
@@ -121,6 +122,9 @@ export function NotesLayer({
       image.instanceMatrix = body.instanceMatrix;
       image.instanceColor = body.instanceColor;
     }
+  }, []);
+
+  useEffect(() => {
     return () => {
       imageMat.dispose();
       imageGeo.dispose();

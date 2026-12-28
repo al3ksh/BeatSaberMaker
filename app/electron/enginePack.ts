@@ -171,47 +171,31 @@ export class EnginePackInstaller {
       const isResumed = partRes.status === 206 && resumeFrom > 0;
       let partBytes = isResumed ? resumeFrom : 0;
 
-      const writeStream = fs.createWriteStream(tmpPath, {
-        flags: isResumed ? "a" : "w",
-      });
-
+      if (!partRes.body) {
+        throw new Error(`Empty response body for ${part.name}`);
+      }
+      // A file handle, not a stream: a full disk is then an error of this call and not of the app.
+      const file = await fsp.open(tmpPath, isResumed ? "a" : "w");
       try {
-        if (!partRes.body) {
-          throw new Error(`Empty response body for ${part.name}`);
-        }
         const reader = partRes.body.getReader();
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
-          if (value && value.byteLength > 0) {
-            await new Promise<void>((resolve, reject) => {
-              const ok = writeStream.write(Buffer.from(value), (err) => {
-                if (err) reject(err);
-                else if (!ok) {
-                  // Wait for drain handled below.
-                }
-              });
-              if (ok) resolve();
-              else writeStream.once("drain", resolve);
-            });
-            partBytes += value.byteLength;
-            const totalDownloaded = completedBytes + partBytes;
-            onProgress({
-              stage: "downloading",
-              pct: Math.min(85, Math.round((totalDownloaded / Math.max(totalBytes, 1)) * 85)),
-              bytesDownloaded: totalDownloaded,
-              totalBytes,
-              partIndex: i + 1,
-              partCount,
-            });
-          }
+          if (!value?.byteLength) continue;
+          await file.writeFile(value);
+          partBytes += value.byteLength;
+          const totalDownloaded = completedBytes + partBytes;
+          onProgress({
+            stage: "downloading",
+            pct: Math.min(85, Math.round((totalDownloaded / Math.max(totalBytes, 1)) * 85)),
+            bytesDownloaded: totalDownloaded,
+            totalBytes,
+            partIndex: i + 1,
+            partCount,
+          });
         }
-        await new Promise<void>((resolve, reject) => {
-          writeStream.end((err?: Error | null) => (err ? reject(err) : resolve()));
-        });
-      } catch (err) {
-        writeStream.destroy();
-        throw err;
+      } finally {
+        await file.close();
       }
 
       const gotPartSha = await fileSha256(tmpPath);
@@ -235,28 +219,22 @@ export class EnginePackInstaller {
 
     const archivePath = path.join(this.opts.downloadDir, "engine-pack.zip");
     const archiveHash = crypto.createHash("sha256");
-    const outStream = fs.createWriteStream(archivePath, { flags: "w" });
     try {
-      for (const part of manifest.parts) {
-        const partPath = path.join(this.opts.downloadDir, part.name);
-        await new Promise<void>((resolve, reject) => {
-          const rs = fs.createReadStream(partPath);
-          rs.on("data", (chunk) => {
-            archiveHash.update(chunk);
-            if (!outStream.write(chunk)) {
-              rs.pause();
-              outStream.once("drain", () => rs.resume());
-            }
+      const archive = await fsp.open(archivePath, "w");
+      try {
+        for (const part of manifest.parts) {
+          const source = fs.createReadStream(path.join(this.opts.downloadDir, part.name), {
+            highWaterMark: 4 * 1024 * 1024,
           });
-          rs.on("end", resolve);
-          rs.on("error", reject);
-        });
+          for await (const chunk of source as AsyncIterable<Buffer>) {
+            archiveHash.update(chunk);
+            await archive.writeFile(chunk);
+          }
+        }
+      } finally {
+        await archive.close();
       }
-      await new Promise<void>((resolve, reject) => {
-        outStream.end((err?: Error | null) => (err ? reject(err) : resolve()));
-      });
     } catch (err) {
-      outStream.destroy();
       await fsp.rm(archivePath, { force: true }).catch(() => {});
       throw err;
     }

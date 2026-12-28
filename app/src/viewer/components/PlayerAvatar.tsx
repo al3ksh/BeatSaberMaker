@@ -82,12 +82,9 @@ export function PlayerAvatar({ hands }: { hands: readonly [HandColors, HandColor
     [hands],
   );
 
-  useEffect(() => {
-    return () => {
-      Object.values(geos).forEach((g) => g.dispose());
-      Object.values(mats).forEach((m) => m.dispose());
-    };
-  }, [geos, mats]);
+  useEffect(() => () => Object.values(geos).forEach((g) => g.dispose()), [geos]);
+  // New colours give new materials; the shapes stay.
+  useEffect(() => () => Object.values(mats).forEach((m) => m.dispose()), [mats]);
 
   useFrame((state) => {
     const t = state.clock.elapsedTime;

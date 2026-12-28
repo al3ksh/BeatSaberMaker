@@ -101,7 +101,8 @@ export interface IpcDeps {
   logger: AppLogger;
   getWindow: () => BrowserWindow | null;
   checkForUpdates?: () => Promise<void>;
-  installUpdate?: () => void;
+  installUpdate?: () => void | Promise<void>;
+  resendUpdateStatus?: () => void;
 }
 
 export function registerIpcHandlers(deps: IpcDeps): void {
@@ -120,6 +121,12 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   } = deps;
 
   let cachedInfo: EngineInfo | null = null;
+
+  const isKnownMap = async (folder: string): Promise<boolean> => {
+    const { customLevels } = await settingsStore.load();
+    const known = (await libraryStore.list()).map((entry) => entry.folder);
+    return isServableMap(folder, customLevels, known);
+  };
 
   const isQueueActive = (): boolean =>
     queueManager
@@ -164,6 +171,7 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   };
 
   ipcMain.handle("bsm:getStartupState", async (): Promise<StartupState> => {
+    deps.resendUpdateStatus?.();
     let settings = await settingsStore.load();
     const needsEnginePack = await enginePack.needsInstall();
     let info: EngineInfo | null = null;
@@ -310,7 +318,10 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   );
 
   ipcMain.handle("bsm:openPath", async (_ev, targetPath: string): Promise<void> => {
-    if (!targetPath) return;
+    if (!(await isKnownMap(targetPath))) {
+      logger.warn("openPath refused a folder outside CustomLevels and the library");
+      return;
+    }
     await shell.openPath(path.resolve(targetPath));
   });
 
@@ -479,7 +490,7 @@ export function registerIpcHandlers(deps: IpcDeps): void {
 
   ipcMain.handle("bsm:installUpdate", async (): Promise<void> => {
     if (deps.installUpdate) {
-      deps.installUpdate();
+      await deps.installUpdate();
     }
   });
 
@@ -502,9 +513,7 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   });
 
   ipcMain.handle("bsm:openInArcViewer", async (_ev, folder: string): Promise<void> => {
-    const settings = await settingsStore.load();
-    const known = (await libraryStore.list()).map((entry) => entry.folder);
-    if (!(await isServableMap(folder, settings.customLevels, known))) {
+    if (!(await isKnownMap(folder))) {
       logger.warn("openInArcViewer refused a folder outside CustomLevels and the library");
       throw new Error("BSM_CODE:not_found");
     }

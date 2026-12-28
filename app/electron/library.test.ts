@@ -140,6 +140,8 @@ describe("isSafeBsmMapFolder and LibraryStore", () => {
     expect(loaded.device).toBe("auto");
     await sStore.save({ customLevels: cl });
     expect((await sStore.load()).customLevels).toBe(cl);
+    await Promise.all([sStore.save({ device: "cpu" }), sStore.save({ customLevels: tmp })]);
+    expect(await sStore.load()).toMatchObject({ device: "cpu", customLevels: tmp });
   });
 
   it("serializes concurrent saveEntry, deleteEntry, and replaceAfterRegenerate without losing or resurrecting entries", async () => {

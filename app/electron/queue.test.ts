@@ -1138,7 +1138,7 @@ rl.on("line", (line) => {
     expect(engine.request).toHaveBeenCalledTimes(1);
   });
 
-  it("maps missing local audio ENOENT to not_found and rejects enqueue without customLevels", async () => {
+  it("maps missing local audio ENOENT to not_found and takes a map before there is a customLevels folder", async () => {
     const hNoLevels = await createTestHarness({ customLevels: "" });
     const qmNoLevels = new QueueManager({
       filePath: hNoLevels.queueFilePath,
@@ -1150,6 +1150,7 @@ rl.on("line", (line) => {
       logger: hNoLevels.logger,
     });
     await qmNoLevels.init();
+    await qmNoLevels.pause();
     await expect(
       qmNoLevels.enqueue({
         sourceType: "file",
@@ -1159,7 +1160,7 @@ rl.on("line", (line) => {
         coverPath: null,
         config: BASE_CONFIG,
       }),
-    ).rejects.toMatchObject({ code: "not_found" });
+    ).resolves.toMatchObject({ status: "waiting" });
 
     const h = await createTestHarness();
     const qm = new QueueManager({
@@ -1297,8 +1298,8 @@ rl.on("line", (line) => {
     const settingsStore = {
       load: vi.fn(async () => {
         loadCalls++;
-        // Call 1 is enqueue(); Call 2 is inside executeItem() for the first item.
-        if (loadCalls === 2) {
+        // The first call is inside executeItem() for the first item.
+        if (loadCalls === 1) {
           settingsLoadStarted();
           await new Promise<void>((r) => {
             releaseSettingsLoad = r;

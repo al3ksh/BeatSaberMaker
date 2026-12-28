@@ -5,6 +5,8 @@ export function sharpCover(src: string, patienceMs = 700): Promise<string> {
   const big = `https://i.ytimg.com/vi/${id}/maxresdefault.jpg`;
   return new Promise((resolve) => {
     const image = new Image();
+    // The same way as the readers of its colours, so it is loaded once.
+    image.crossOrigin = "anonymous";
     const done = (url: string) => {
       clearTimeout(timer);
       resolve(url);

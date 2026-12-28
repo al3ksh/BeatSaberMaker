@@ -709,6 +709,14 @@ describe("IPC map handlers", () => {
       "BSM_CODE:not_found",
     );
     expect(deps.mapServer.open).toHaveBeenCalledTimes(1);
+
+    const { shell } = await import("electron");
+    await handlers.get("bsm:openPath")!({}, os.tmpdir());
+    await handlers.get("bsm:openPath")!({}, process.execPath);
+    expect(shell.openPath).not.toHaveBeenCalled();
+    await handlers.get("bsm:openPath")!({}, dir);
+    expect(shell.openPath).toHaveBeenCalledWith(path.resolve(dir));
+
     await expect(handlers.get("bsm:readMapDensity")!({}, dir)).rejects.toThrow(
       "BSM_CODE:not_found",
     );

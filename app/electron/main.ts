@@ -34,7 +34,10 @@ let engineManager: EngineManager | null = null;
 let queueManager: QueueManager | null = null;
 let mapServer: MapServer | null = null;
 let background: Background | null = null;
+/** Somebody asked to quit; the window may close. */
 let quitting = false;
+/** The queue is on disk and the engine is gone: the process may end. */
+let readyToQuit = false;
 
 function sendToWindow(channel: string, payload: unknown): void {
   try {
@@ -62,9 +65,15 @@ function createWindow(): BrowserWindow {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
+
+  // The window shows the app and nothing else, also when a file is dropped beside the drop area.
+  win.webContents.on("will-navigate", (ev) => {
+    if (ev.url !== win.webContents.getURL()) ev.preventDefault();
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
 
   Menu.setApplicationMenu(null);
   // A right click in a text field: a link is mostly pasted, not typed.
@@ -80,10 +89,11 @@ function createWindow(): BrowserWindow {
   });
 
   const reveal = () => {
+    clearTimeout(fallback);
     if (!win.isDestroyed() && !win.isVisible()) win.show();
   };
+  const fallback = setTimeout(reveal, 3000); // If the first paint never comes.
   win.once("ready-to-show", reveal);
-  setTimeout(reveal, 3000); // Fallback if the first paint never comes.
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
@@ -99,6 +109,24 @@ function createWindow(): BrowserWindow {
   });
 
   return win;
+}
+
+async function shutDown(): Promise<void> {
+  quitting = true;
+  try {
+    await queueManager?.shutdown();
+  } catch {
+    // Best-effort queue flush on quit.
+  }
+  // Closed before the engine stops; awaited after, as a zip may still be in the making.
+  const mapServerClosed = mapServer?.close();
+  try {
+    await engineManager?.stop();
+  } catch {
+    // Best-effort engine stop on quit.
+  }
+  await mapServerClosed;
+  readyToQuit = true;
 }
 
 if (gotLock) {
@@ -180,7 +208,19 @@ if (gotLock) {
       logger,
       getWindow: () => mainWindow,
       checkForUpdates: updater.checkForUpdates,
-      installUpdate: updater.installUpdate,
+      resendUpdateStatus: updater.resendStatus,
+      // The installer ends the app within seconds, so everything is put away before it starts.
+      installUpdate: async () => {
+        if (quitting) return;
+        await shutDown().catch(() => {});
+        readyToQuit = true;
+        updater.installUpdate();
+        // Still here: the installer did not start.
+        setTimeout(() => {
+          app.relaunch();
+          app.quit();
+        }, 8000);
+      },
     });
 
     try {
@@ -205,30 +245,19 @@ if (gotLock) {
     // Windows is shutting down: nothing may hold it up.
     mainWindow.on("session-end", () => {
       quitting = true;
+      readyToQuit = true;
     });
   });
 
   app.on("before-quit", (ev) => {
-    if (quitting || (!queueManager && !engineManager)) {
+    if (readyToQuit || (!queueManager && !engineManager)) {
       return;
     }
+    // The window can be closed by now; the process stays until the work is put away.
     ev.preventDefault();
-    quitting = true;
-    (async () => {
-      try {
-        await queueManager?.shutdown();
-      } catch {
-        // Best-effort queue flush on quit.
-      }
-      // Closed before the engine stops; awaited after, as a zip may still be in the making.
-      const mapServerClosed = mapServer?.close();
-      try {
-        await engineManager?.stop();
-      } catch {
-        // Best-effort engine stop on quit.
-      }
-      await mapServerClosed;
-    })().finally(() => {
+    if (quitting) return;
+    shutDown().finally(() => {
+      readyToQuit = true;
       app.quit();
     });
   });

@@ -243,12 +243,8 @@ export class QueueManager {
     return this.items.map(cloneItem);
   }
 
+  /** Also without the engine or the game's folder: the queue is held until both are there. */
   async enqueue(req: QueueEnqueueRequest): Promise<QueueItem> {
-    const settings = await this.options.settingsStore.load();
-    if (!settings.customLevels) {
-      throw new EngineError("not_found", "CustomLevels folder is not configured");
-    }
-
     const { thumbnailUrl = null, ...startReq } = req;
     const request: StartGenerationRequest = {
       ...startReq,

@@ -6,6 +6,8 @@ import type { UpdateStatus } from "./types";
 export interface UpdaterController {
   checkForUpdates: () => Promise<void>;
   installUpdate: () => void;
+  /** For a window that was not there yet when the last status came. */
+  resendStatus: () => void;
 }
 
 export function setupUpdater(
@@ -15,7 +17,9 @@ export function setupUpdater(
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
 
+  let last: UpdateStatus | null = null;
   const send = (status: UpdateStatus) => {
+    last = status;
     try {
       getWindow()?.webContents.send("bsm:updateStatus", status);
     } catch {
@@ -57,6 +61,9 @@ export function setupUpdater(
         return;
       }
       await autoUpdater.checkForUpdates();
+    },
+    resendStatus: () => {
+      if (last) send(last);
     },
     installUpdate: () => {
       autoUpdater.quitAndInstall();
