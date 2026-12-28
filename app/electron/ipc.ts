@@ -10,6 +10,7 @@ import type { AppLogger } from "./logger";
 import { readMapDensity } from "./mapDensity";
 import { readMapFolderForViewer } from "./mapReader";
 import type { QueueManager } from "./queue";
+import { isSpotifyLink, searchSpotify } from "./spotify";
 import type { SettingsStore } from "./store";
 import type {
   EngineInfo,
@@ -336,8 +337,9 @@ export function registerIpcHandlers(deps: IpcDeps): void {
 
   ipcMain.handle("bsm:searchYouTube", async (_ev, query: string): Promise<YouTubeItem[]> => {
     try {
-      const res = await engine.request<{ items: YouTubeItem[] }>("search", { query });
-      return res.items;
+      const search = async (text: string) =>
+        (await engine.request<{ items: YouTubeItem[] }>("search", { query: text })).items;
+      return await (isSpotifyLink(query) ? searchSpotify(query, search) : search(query));
     } catch (err) {
       wrapIpcError(err, logger);
     }

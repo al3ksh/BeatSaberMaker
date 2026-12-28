@@ -218,6 +218,52 @@ describe("App queue integration", () => {
     expect(screen.queryByTestId("queue-status-bar")).not.toBeInTheDocument();
   });
 
+  it("offers a map's actions on a right click and asks before deleting it", async () => {
+    const [e1, e2] = [makeEntry("e1", "GHOST"), makeEntry("e2", "Spin Eternally")];
+    const deleteLibraryEntry = vi.fn(async () => [e2]);
+    const openPath = vi.fn();
+    (window as unknown as { bsm: unknown }).bsm = {
+      getStartupState: vi.fn(async () => ({
+        needsEnginePack: false,
+        engineVersion: "4",
+        appVersion: "0.1.5",
+        settings: { customLevels: "C:\\CL", device: "auto", exportDir: "C:\\Exp", engineVersionInstalled: "4" },
+        info: null,
+      })),
+      listLibrary: vi.fn(async () => [e1, e2]),
+      getQueue: vi.fn(async () => []),
+      deleteLibraryEntry,
+      openPath,
+    };
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: EN.nav.library }));
+    const rightClick = async () => fireEvent.contextMenu(await inWall("GHOST"));
+
+    await rightClick();
+    fireEvent.click(screen.getByRole("menuitem", { name: EN.library.openFolder }));
+    expect(openPath).toHaveBeenCalledWith(e1.folder);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+
+    await rightClick();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+
+    await rightClick();
+    fireEvent.click(screen.getByRole("menuitem", { name: EN.library.delete }));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("GHOST");
+    fireEvent.click(screen.getByRole("button", { name: EN.common.cancel }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(deleteLibraryEntry).not.toHaveBeenCalled();
+
+    await rightClick();
+    fireEvent.click(screen.getByRole("menuitem", { name: EN.library.delete }));
+    fireEvent.click(screen.getByRole("button", { name: EN.library.confirmDelete }));
+    await waitFor(() => expect(deleteLibraryEntry).toHaveBeenCalledWith("e1"));
+    await waitFor(() =>
+      expect(within(screen.getByTestId("library-list")).queryByText("GHOST")).not.toBeInTheDocument(),
+    );
+  });
+
   it("preserves live onLibraryChanged entries when initial listLibrary resolves late", async () => {
     const e1 = makeEntry("e1", "GHOST");
     const e2 = makeEntry("e2", "Spin Eternally");

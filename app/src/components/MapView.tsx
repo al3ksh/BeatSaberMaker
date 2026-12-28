@@ -37,14 +37,14 @@ export interface MapActionsProps {
   title: string;
   onPreview?: (folder: string) => void;
   onRegenerate?: (immediate: boolean) => void;
-  onDelete?: () => void;
+  /** `immediate`: without asking. */
+  onDelete?: (immediate: boolean) => void;
   /** Puts the two main buttons side by side. */
   wide?: boolean;
 }
 
 /** What can be done with a finished map. Give it `key={folder}` so its messages belong to one map. */
 export function MapActions({ folder, title, onPreview, onRegenerate, onDelete, wide }: MapActionsProps) {
-  const [confirming, setConfirming] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -86,23 +86,6 @@ export function MapActions({ folder, title, onPreview, onRegenerate, onDelete, w
           {L.openInArcViewer}
         </button>
       </div>
-      {confirming ? (
-        <div className="pair">
-          <button type="button" autoFocus className="btn" onClick={() => setConfirming(false)}>
-            {EN.common.cancel}
-          </button>
-          <button
-            type="button"
-            className="btn danger"
-            onClick={() => {
-              setConfirming(false);
-              onDelete?.();
-            }}
-          >
-            {L.confirmDelete}
-          </button>
-        </div>
-      ) : (
         <div className="tools">
           {onRegenerate && (
             <button
@@ -134,17 +117,13 @@ export function MapActions({ folder, title, onPreview, onRegenerate, onDelete, w
               type="button"
               className="tool"
               title={`${L.delete} (${L.deleteHint})`}
-              onClick={(e) => {
-                if (e.shiftKey) onDelete();
-                else setConfirming(true);
-              }}
+              onClick={(e) => onDelete(e.shiftKey)}
             >
               <Trash2 />
               <small>{L.delete}</small>
             </button>
           )}
         </div>
-      )}
     </div>
   );
 }
@@ -230,7 +209,8 @@ export interface MapViewProps {
   onBack: () => void;
   onPreview?: (folder: string) => void;
   onRegenerate: (entry: LibraryEntry, immediate?: boolean) => void;
-  onDelete: (entry: LibraryEntry) => void;
+  onDelete: (entry: LibraryEntry, immediate?: boolean) => void;
+  onMenu?: (e: React.MouseEvent, entry: LibraryEntry) => void;
 }
 
 /** One map of My Maps: played behind the page, with its levels and what can be done with it. */
@@ -242,6 +222,7 @@ export function MapView({
   onPreview,
   onRegenerate,
   onDelete,
+  onMenu,
 }: MapViewProps) {
   const { levels, folder } = entry;
   const density = useDensity(folder);
@@ -262,6 +243,7 @@ export function MapView({
   return (
     <Screen
       data-testid="map-view"
+      onContextMenu={(e) => onMenu?.(e, entry)}
       panel={
         <>
           <button type="button" className="back" onClick={onBack}>
@@ -302,7 +284,7 @@ export function MapView({
             onRegenerate={(immediate) =>
               immediate ? onRegenerate(entry, true) : onRegenerate(entry)
             }
-            onDelete={() => onDelete(entry)}
+            onDelete={(immediate) => (immediate ? onDelete(entry, true) : onDelete(entry))}
           />
         </>
       }

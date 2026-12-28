@@ -1,11 +1,27 @@
-import { Cpu } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  Cpu,
+  Download,
+  ExternalLink,
+  FolderOpen,
+  LayoutGrid,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type React from "react";
 import { EN, extractErrorCode, formatErrorEn } from "./i18n/en";
 import { Shell } from "./components/Backdrop";
+import { ConfirmDelete } from "./components/ConfirmDelete";
 import { FirstRun } from "./components/FirstRun";
 import { LibraryView } from "./components/LibraryView";
 import { MapView } from "./components/MapView";
+import { Menu, type MenuState, menuAt } from "./components/Menu";
 import { QueuePanel } from "./components/QueuePanel";
 import { QueueStatusBar } from "./components/QueueStatusBar";
 import { SettingsButton } from "./components/SettingsButton";
@@ -16,6 +32,7 @@ import { Thumb } from "./components/layout";
 import { Wizard } from "./components/wizard/Wizard";
 import { useQueue } from "./hooks/useQueue";
 import { MapViewer } from "./viewer/components/MapViewer";
+import { leaveWall } from "./lib/leaveWall";
 import { finalizeConfig } from "./lib/mapConfig";
 import { pauseFrames } from "./lib/motion";
 import { mergeUpdateStatus } from "./lib/updateStatus";
@@ -26,6 +43,7 @@ import type {
   Settings,
   StartupState,
   UpdateStatus,
+  YouTubeItem,
 } from "./types";
 
 const GITHUB_REPO_URL = "https://github.com/al3ksh/BeatSaberMaker";
@@ -57,6 +75,10 @@ export function App() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  /** The map somebody wants to delete, until they say yes or no. */
+  const [doomed, setDoomed] = useState<LibraryEntry | null>(null);
 
   const loadedCoverPathsRef = useRef<Map<string, string>>(new Map());
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -187,11 +209,11 @@ export function App() {
 
   const opened = tab === "library" ? libraryEntries.find((e) => e.id === openId) : undefined;
   useEffect(() => {
-    if (!opened || previewFolder) return;
+    if (!opened || previewFolder || menu || doomed) return;
     const back = (e: KeyboardEvent) => e.key === "Escape" && setOpenId(null);
     window.addEventListener("keydown", back);
     return () => window.removeEventListener("keydown", back);
-  }, [opened, previewFolder]);
+  }, [opened, previewFolder, menu, doomed]);
 
   async function handleImmediateRegenerate(entry: LibraryEntry) {
     try {
@@ -221,19 +243,129 @@ export function App() {
 
   function goTo(next: Tab) {
     dismissNotice();
+    if (next !== "library") leaveWall();
     setOpenId(null);
     setTab(next);
   }
 
   async function deleteMap(entry: LibraryEntry) {
-    setLibraryEntries(await window.bsm.deleteLibraryEntry(entry.id));
-    setOpenId(null);
+    setDoomed(null);
+    try {
+      const left = await window.bsm.deleteLibraryEntry(entry.id);
+      setLibraryEntries(left);
+      // The app keeps a map that is being made again.
+      if (left.some((e) => e.id === entry.id)) throw new Error("kept");
+      setOpenId((id) => (id === entry.id ? null : id));
+    } catch {
+      show({ text: EN.library.deleteFailed, alert: true });
+    }
+  }
+
+  function askToDelete(entry: LibraryEntry, immediate?: boolean) {
+    if (immediate) void deleteMap(entry);
+    else setDoomed(entry);
+  }
+
+  async function exportZip(folder: string, title: string) {
+    try {
+      await window.bsm.exportMapZip(folder, title);
+      show({ text: EN.library.exportedSuccess });
+    } catch {
+      // Cancelled save dialog.
+    }
+  }
+
+  async function openInArcViewer(folder: string) {
+    try {
+      await window.bsm.openInArcViewer(folder);
+      show({ text: EN.library.openInArcViewer, detail: EN.library.arcViewerOpened });
+    } catch {
+      show({ text: EN.library.arcViewerFailed, alert: true });
+    }
+  }
+
+  /** What a right click on a map offers; the same map can be on every page. */
+  function mapMenu(e: React.MouseEvent, entry: LibraryEntry) {
+    const L = EN.library;
+    const { folder, title } = entry;
+    setMenu(
+      menuAt(e, [
+        ...(opened?.id === entry.id
+          ? []
+          : [{ label: L.openMap, icon: <LayoutGrid />, onSelect: () => openMap(entry.id) }]),
+        { label: L.preview, icon: <Play />, onSelect: () => setPreviewFolder(folder) },
+        { label: L.regenerate, icon: <RefreshCw />, onSelect: () => regenerate(entry) },
+        null,
+        { label: L.openInArcViewer, icon: <ExternalLink />, onSelect: () => void openInArcViewer(folder) },
+        { label: L.exportZip, icon: <Download />, onSelect: () => void exportZip(folder, title) },
+        { label: L.openFolder, icon: <FolderOpen />, onSelect: () => void window.bsm.openPath(folder) },
+        null,
+        { label: L.delete, icon: <Trash2 />, danger: true, onSelect: () => setDoomed(entry) },
+      ]),
+    );
+  }
+
+  function queueMenu(e: React.MouseEvent, item: QueueItem) {
+    const Q = EN.queue;
+    const { cancel, retry, move } = queue.actions;
+    if (item.status === "done") {
+      const entry = libraryEntries.find((other) => other.id === item.entry?.id);
+      if (entry) mapMenu(e, entry);
+      return;
+    }
+    if (item.status === "waiting") {
+      const waiting = queue.items.filter((other) => other.status === "waiting");
+      const place = waiting.findIndex((other) => other.id === item.id);
+      setMenu(
+        menuAt(e, [
+          { label: Q.moveUp, icon: <ArrowUp />, disabled: place === 0, onSelect: () => void move(item.id, "up") },
+          {
+            label: Q.moveDown,
+            icon: <ArrowDown />,
+            disabled: place === waiting.length - 1,
+            onSelect: () => void move(item.id, "down"),
+          },
+          null,
+          { label: Q.remove, icon: <X />, danger: true, onSelect: () => void cancel(item.id) },
+        ]),
+      );
+      return;
+    }
+    const over = item.status === "failed" || item.status === "cancelled";
+    setMenu(
+      menuAt(e, [
+        over
+          ? { label: Q.retry, icon: <RotateCcw />, onSelect: () => void retry(item.id) }
+          : {
+              label: EN.common.cancel,
+              icon: <X />,
+              danger: true,
+              disabled: Boolean(item.cancelling),
+              onSelect: () => void cancel(item.id),
+            },
+      ]),
+    );
+  }
+
+  function songMenu(e: React.MouseEvent, item: YouTubeItem, pick: () => void) {
+    const S = EN.wizard.song;
+    setMenu(
+      menuAt(e, [
+        { label: S.pick, icon: <Check />, onSelect: pick },
+        {
+          label: S.openOnYouTube,
+          icon: <ExternalLink />,
+          onSelect: () => void window.bsm.openExternalUrl(item.url),
+        },
+      ]),
+    );
   }
 
   function regenerate(entry: LibraryEntry, immediate?: boolean) {
     if (immediate) {
       void handleImmediateRegenerate(entry);
     } else {
+      leaveWall();
       setRegenerateTarget(entry);
       setTab("create");
     }
@@ -315,6 +447,8 @@ export function App() {
           onOpenMap={(entry) => openMap(entry.id)}
           onClearRegenerate={() => setRegenerateTarget(null)}
           onGoToQueue={() => goTo("queue")}
+          onMapMenu={mapMenu}
+          onSongMenu={songMenu}
         />
 
         {tab === "queue" && (
@@ -329,6 +463,7 @@ export function App() {
             onPreview={setPreviewFolder}
             onRegenerate={regenerate}
             onGoToCreate={() => goTo("create")}
+            onMenu={queueMenu}
           />
         )}
 
@@ -342,7 +477,8 @@ export function App() {
               onBack={() => setOpenId(null)}
               onPreview={setPreviewFolder}
               onRegenerate={regenerate}
-              onDelete={(entry) => void deleteMap(entry)}
+              onDelete={askToDelete}
+              onMenu={mapMenu}
             />
           ) : (
             <LibraryView
@@ -352,6 +488,7 @@ export function App() {
               fresh={fresh}
               palettes={info?.palettes}
               onOpen={(entry) => openMap(entry.id)}
+              onMenu={mapMenu}
               onPreview={setPreviewFolder}
               onGoToCreate={() => goTo("create")}
             />
@@ -372,6 +509,15 @@ export function App() {
           <QueueStatusBar items={queue.items} onOpenQueue={() => goTo("queue")} />
         )}
         {notice && <Toast key={notice.text} {...notice} onDismiss={dismissNotice} />}
+        {menu && <Menu {...menu} onClose={closeMenu} />}
+        {doomed && (
+          <ConfirmDelete
+            title={doomed.title}
+            cover={libraryCovers[doomed.id]}
+            onCancel={() => setDoomed(null)}
+            onConfirm={() => void deleteMap(doomed)}
+          />
+        )}
       </Shell>
 
       {previewFolder && (

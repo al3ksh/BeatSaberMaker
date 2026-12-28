@@ -29,9 +29,9 @@ export function jumpY(targetY: number, progress: number, startLayer = 0): number
   return targetY - (targetY - from) * rest * rest;
 }
 
-/** 0 -> 1 turn into the cut direction, done halfway through the approach. */
+/** 0 -> 1 turn into the cut direction. Done early: the arrow has to be readable from far away. */
 export function turnProgress(progress: number): number {
-  const t = Math.max(0, Math.min(1, progress / 0.5));
+  const t = Math.max(0, Math.min(1, progress / 0.18));
   return t * t * (3 - 2 * t);
 }
 

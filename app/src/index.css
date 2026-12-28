@@ -32,14 +32,23 @@
     --glass: rgb(38 35 45 / 0.88);
     --red: #e2454c;
     --blue: #3f9ce2;
-    --panel: 420px;
+    /* The panel's edge leans; its content keeps clear of where the edge ends. See lib/panel.ts. */
+    --lean: min(12vh, 130px);
+    --body: 340px;
+    --panel: calc(var(--body) + var(--lean) + 22px);
+    --edge: calc(var(--panel) + 40px);
     --out: cubic-bezier(0.23, 1, 0.32, 1);
     --cut: cubic-bezier(0.7, 0, 0.2, 1);
     --pop: cubic-bezier(0.34, 1.5, 0.5, 1);
   }
+  @media (min-width: 1500px) {
+    :root {
+      --body: 410px;
+    }
+  }
   @media (max-width: 1000px) {
     :root {
-      --panel: 350px;
+      --body: 276px;
     }
   }
 
@@ -175,6 +184,17 @@
   overflow: hidden;
   pointer-events: none;
 }
+.still,
+.still * {
+  animation: none !important;
+  transition: none !important;
+}
+.zoom {
+  position: absolute;
+  /* Over the copy of the wall. */
+  z-index: 4;
+  max-width: none;
+}
 
 /* The bar */
 .top {
@@ -200,8 +220,9 @@
   opacity: 0;
   transition: background-color 0.5s, opacity 0.2s;
 }
-.shell:has(.wall) .top::before {
+.shell:has(> .wall) .top::before {
   opacity: 1;
+  transition-delay: 0s, 0.34s;
 }
 .logo {
   display: flex;
@@ -311,8 +332,8 @@
   position: absolute;
   z-index: 5;
   inset: 0 auto 0 0;
-  width: calc(var(--panel) + 40px);
-  padding: 100px 84px 28px 36px;
+  width: var(--edge);
+  padding: 100px calc(var(--lean) + 26px) 28px 36px;
   display: flex;
   flex-direction: column;
 }
@@ -323,7 +344,7 @@
   inset: 0;
   z-index: -1;
   background: var(--side);
-  clip-path: polygon(0 0, 100% 0, calc(100% - 12vh) 100%, 0 100%);
+  clip-path: polygon(0 0, 100% 0, calc(100% - var(--lean)) 100%, 0 100%);
   transition: background-color 0.5s;
 }
 .panel::after {
@@ -590,7 +611,7 @@
   z-index: 6;
   left: 36px;
   bottom: 28px;
-  width: calc(var(--panel) - 80px);
+  width: var(--body);
   display: grid;
   grid-template-columns: 58px minmax(0, 1fr) auto;
   gap: 12px;
@@ -618,7 +639,7 @@
 .job small {
   font-variant-numeric: tabular-nums;
 }
-.shell:has(.wall) .job {
+.shell:has(> .wall) .job {
   left: auto;
   right: 36px;
   width: 340px;
@@ -813,7 +834,8 @@
   width: 100%;
   height: 76px;
   margin-bottom: 6px;
-  border-radius: 10px 10px 0 0;
+  /* Notes fade in and out inside the frame. */
+  mask-image: linear-gradient(transparent 3px, #000 20px, #000 calc(100% - 10px), transparent);
 }
 .tile b,
 .tile small {
@@ -825,8 +847,8 @@
 }
 .tile u {
   position: absolute;
-  top: -7px;
-  right: -7px;
+  top: 7px;
+  right: 7px;
   width: 22px;
   height: 22px;
   border-radius: 6px;
@@ -1535,7 +1557,7 @@
 }
 .panel > .acts {
   margin-top: auto;
-  padding: 14px 38px 0 0;
+  padding-top: 14px;
 }
 .stage > .acts {
   margin-top: 18px;
@@ -1642,6 +1664,100 @@
   height: 6px;
 }
 
+/* The right click */
+.menu {
+  position: absolute;
+  z-index: 60;
+  min-width: 210px;
+  padding: 6px;
+  border-radius: 11px;
+  outline: none;
+  background: var(--side);
+  box-shadow: 0 0 0 1.5px var(--line), 0 16px 40px rgb(0 0 0 / 0.5);
+  transform-origin: 0 0;
+  animation: open 0.16s var(--out);
+}
+.menu button {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 8px 12px 8px 10px;
+  border-radius: 7px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+.shell .menu svg {
+  width: 17px;
+  height: 17px;
+  opacity: 0.8;
+}
+.menu button:not(:disabled):hover,
+.menu button:focus-visible {
+  background: var(--lift);
+}
+.shell .menu button:focus-visible {
+  outline: none;
+}
+.menu .danger {
+  color: #ff9a9f;
+}
+.menu hr {
+  height: 1px;
+  margin: 6px 8px;
+  border: 0;
+  background: var(--line);
+}
+
+/* A question before something is lost */
+.veil {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  background: rgb(12 11 16 / 0.66);
+  animation: veil 0.16s;
+}
+.ask {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 20px 18px;
+  align-items: center;
+  width: min(480px, calc(100vw - 48px));
+  padding: 22px;
+  border-radius: 14px;
+  background: var(--side);
+  box-shadow: 0 0 0 1.5px var(--line), 0 24px 60px rgb(0 0 0 / 0.55);
+  animation: open 0.22s var(--out);
+}
+.ask .th {
+  width: 112px;
+  height: 63px;
+}
+.ask b {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  margin-bottom: 4px;
+  font-size: 18px;
+  line-height: 1.25;
+}
+.ask > div {
+  grid-column: 1/3;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+}
+.shell .ask .btn:not(.danger) {
+  background: var(--lift);
+}
+.shell .ask .btn:not(.danger):hover {
+  background: var(--line);
+}
+
 .toast {
   position: absolute;
   z-index: 20;
@@ -1736,6 +1852,19 @@
     transform: translateX(calc(100% + 40px));
   }
 }
+@keyframes sweep {
+  from {
+    clip-path: polygon(0 0, var(--edge) 0, calc(var(--edge) - var(--lean)) 100%, 0 100%);
+  }
+  to {
+    clip-path: polygon(0 0, calc(100% + var(--lean)) 0, 100% 100%, 0 100%);
+  }
+}
+@keyframes veil {
+  from {
+    opacity: 0;
+  }
+}
 @keyframes open {
   from {
     opacity: 0;
@@ -1744,8 +1873,27 @@
 }
 
 .panel .row,
-.sets > div {
+.sets > div,
+.lv,
+.panel > .strip,
+.stats > span {
   animation: from-left 0.26s var(--out) backwards;
+}
+.panel > .strip {
+  animation-delay: 50ms;
+}
+.stats > span {
+  animation-delay: 90ms;
+}
+.stats > :nth-child(n + 3) {
+  animation-delay: 130ms;
+}
+.panel > .acts {
+  animation: from-below 0.3s 0.12s var(--out) backwards;
+}
+/* The panel is drawn out until it is the whole page. */
+.wall {
+  animation: sweep 0.44s var(--cut);
 }
 .stage > * {
   animation: from-below 0.3s var(--out) backwards;
@@ -1815,9 +1963,6 @@
   }
 }
 @media (max-width: 1000px) {
-  .panel {
-    padding-right: 70px;
-  }
   .tiles {
     gap: 7px;
   }

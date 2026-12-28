@@ -17,7 +17,7 @@ import { type BackdropState, useBackdrop } from "../Backdrop";
 import { NoteIcon } from "../icons";
 import { Facts, Screen, mapColors, titleSize, useDensity } from "../layout";
 import { StepMap } from "./StepMap";
-import { EMPTY_SONG, type SongDraft, StepSong, fromFile } from "./StepSong";
+import { EMPTY_SONG, type SongDraft, StepSong, type StepSongProps, fromFile } from "./StepSong";
 
 const SEED_MAX = 2_000_000_000;
 const S = EN.wizard.song;
@@ -40,6 +40,8 @@ export interface WizardProps {
   onOpenMap?: (entry: LibraryEntry) => void;
   onClearRegenerate: () => void;
   onGoToQueue?: () => void;
+  onMapMenu?: StepSongProps["onMapMenu"];
+  onSongMenu?: StepSongProps["onSongMenu"];
 }
 
 /** The chosen song's cover flies from the list to the Queue tab. */
@@ -115,6 +117,8 @@ export function Wizard({
   onOpenMap,
   onClearRegenerate,
   onGoToQueue,
+  onMapMenu,
+  onSongMenu,
 }: WizardProps) {
   const [song, setSong] = useState<SongDraft>(EMPTY_SONG);
   const [config, setConfig] = useState<MapGenerationConfig>(PACK_DEFAULT_CONFIG);
@@ -232,6 +236,8 @@ export function Wizard({
             covers={covers}
             onOpenMap={onOpenMap}
             onChange={pickSong}
+            onMapMenu={onMapMenu}
+            onSongMenu={onSongMenu}
           />
         }
       >

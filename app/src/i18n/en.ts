@@ -2,6 +2,8 @@ export const ERRORS_EN: Record<string, string> = {
   ffmpeg_missing: "ffmpeg is missing and is required for audio processing.",
   ytdlp_missing: "yt-dlp is missing and is required for YouTube downloads.",
   download_failed: "Failed to download the track from YouTube. Check your connection or try another video.",
+  spotify_not_track: "This Spotify link is not a song. Open the song in Spotify and copy its own link.",
+  spotify_failed: "Could not read this song from Spotify. Check your connection, or search for it by name.",
   no_models: "AI models are missing from the engine pack. Re-download the engine in Settings.",
   cancelled: "Operation was cancelled.",
   audio_too_short: "The selected track is too short (minimum 30 seconds required).",
@@ -159,10 +161,13 @@ export const EN = {
   wizard: {
     song: {
       heading: "Pick a song",
-      searchPlaceholder: "Search YouTube or paste a link",
+      searchPlaceholder: "Song, YouTube or Spotify link",
       searchLabel: "Search YouTube",
       searching: "Searching...",
       resolving: "Fetching video info...",
+      matching: "Finding this song on YouTube...",
+      openOnYouTube: "Open on YouTube",
+      pick: "Pick this song",
       noResults: "No results found for that query.",
       latestMap: "Your latest map",
       recentMaps: "Recent maps",
@@ -256,6 +261,9 @@ export const EN = {
     delete: "Delete",
     deleteHint: "Hold Shift to delete without confirmation",
     confirmDelete: "Confirm delete",
+    deleteTitle: (title: string) => `Delete "${title}"?`,
+    deleteText: "The map leaves the game and goes to the Recycle Bin.",
+    deleteFailed: "This map could not be deleted. It may be in use or being made again right now.",
     exportedSuccess: "ZIP archive saved.",
   },
   queue: {

@@ -62,6 +62,17 @@ function createWindow(): BrowserWindow {
   });
 
   Menu.setApplicationMenu(null);
+  // A right click in a text field: a link is mostly pasted, not typed.
+  win.webContents.on("context-menu", (_ev, { isEditable, editFlags }) => {
+    if (!isEditable) return;
+    Menu.buildFromTemplate([
+      { role: "cut", enabled: editFlags.canCut },
+      { role: "copy", enabled: editFlags.canCopy },
+      { role: "paste", enabled: editFlags.canPaste },
+      { type: "separator" },
+      { role: "selectAll", enabled: editFlags.canSelectAll },
+    ]).popup({ window: win });
+  });
 
   const reveal = () => {
     if (!win.isDestroyed() && !win.isVisible()) win.show();

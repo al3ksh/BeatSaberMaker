@@ -64,4 +64,30 @@ describe("StepSong", () => {
     fireEvent.click(screen.getByRole("button", { pressed: true }));
     expect(onChange).toHaveBeenLastCalledWith(EMPTY_SONG);
   });
+
+  it("picks the match of a Spotify link by itself", async () => {
+    const link = "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT";
+    const item = {
+      id: "1",
+      url: "https://youtu.be/1",
+      title: "Don Toliver - No Pole [Official Audio]",
+      artist: "Don Toliver",
+      track_title: "No Pole",
+      channel: "Don Toliver",
+      duration_s: 188,
+      thumbnail_url: null,
+    };
+    const searchYouTube = vi.fn(async () => [item, { ...item, id: "2", url: "https://youtu.be/2" }]);
+    (window as unknown as { bsm: unknown }).bsm = { searchYouTube };
+    const onChange = vi.fn();
+    render(<StepSong song={EMPTY_SONG} onChange={onChange} />);
+    fireEvent.change(screen.getByPlaceholderText(/spotify/i), { target: { value: link } });
+    fireEvent.submit(screen.getByRole("search"));
+    await waitFor(() =>
+      expect(onChange).toHaveBeenCalledWith(
+        expect.objectContaining({ sourcePathOrUrl: "https://youtu.be/1", title: "No Pole" }),
+      ),
+    );
+    expect(searchYouTube).toHaveBeenCalledWith(link);
+  });
 });

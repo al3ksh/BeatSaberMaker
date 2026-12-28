@@ -51,7 +51,7 @@ test.describe("BeatSaberMaker Electron E2E", () => {
       await expect(nextButton).toBeEnabled();
       await nextButton.click();
 
-      await expect(page.getByPlaceholder(/search youtube/i)).toBeVisible();
+      await expect(page.getByPlaceholder(/spotify link/i)).toBeVisible();
     } finally {
       await electronApp.close();
       fs.rmSync(tmp1, { recursive: true, force: true });
@@ -63,7 +63,7 @@ test.describe("BeatSaberMaker Electron E2E", () => {
     fs.mkdirSync(detectedCl, { recursive: true });
     const app2 = await launchApp({ BSM_FAKE_DETECTED_CL: detectedCl });
     try {
-      await expect(app2.page.getByPlaceholder(/search youtube/i)).toBeVisible();
+      await expect(app2.page.getByPlaceholder(/spotify link/i)).toBeVisible();
     } finally {
       await app2.electronApp.close();
       fs.rmSync(tmp2, { recursive: true, force: true });
@@ -82,7 +82,7 @@ test.describe("BeatSaberMaker Electron E2E", () => {
     });
 
     try {
-      const searchBox = page.getByPlaceholder(/search youtube/i);
+      const searchBox = page.getByPlaceholder(/spotify link/i);
       await searchBox.fill("Ghost");
       await searchBox.press("Enter");
       await page.getByText("Camellia - GHOST").click();
@@ -150,7 +150,7 @@ test.describe("BeatSaberMaker Electron E2E", () => {
     });
 
     try {
-      const searchBox = page.getByPlaceholder(/search youtube/i);
+      const searchBox = page.getByPlaceholder(/spotify link/i);
       await searchBox.fill("Ghost");
       await searchBox.press("Enter");
       await page.getByText("Camellia - GHOST").click();
@@ -181,7 +181,7 @@ test.describe("BeatSaberMaker Electron E2E", () => {
     });
 
     try {
-      const searchBox = page.getByPlaceholder(/search youtube/i);
+      const searchBox = page.getByPlaceholder(/spotify link/i);
       await searchBox.fill("Ghost");
       await searchBox.press("Enter");
       await page.getByText("Camellia - GHOST").click();

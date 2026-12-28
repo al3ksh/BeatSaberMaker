@@ -56,6 +56,7 @@ export interface QueuePanelProps {
   onPreview?: (folder: string) => void;
   onRegenerate?: (entry: LibraryEntry, immediate: boolean) => void;
   onGoToCreate?: () => void;
+  onMenu?: (e: React.MouseEvent, item: QueueItem) => void;
 }
 
 const isActive = (i: QueueItem) => i.status === "downloading" || i.status === "running";
@@ -198,6 +199,7 @@ export function QueuePanel({
   onPreview,
   onRegenerate,
   onGoToCreate,
+  onMenu,
 }: QueuePanelProps) {
   const [pickedId, setPickedId] = useState<string | null>(null);
   const [coverUrls, setCoverUrls] = useState<Record<string, string>>({});
@@ -286,6 +288,7 @@ export function QueuePanel({
         className="row"
         aria-pressed={item === selected}
         onClick={() => select(item)}
+        onContextMenu={(e) => onMenu?.(e, item)}
       >
         <Thumb src={cover(item)} alt={title} colors={mapColors(null, item.result?.colors ?? item.request.config.colors, palettes)} />
         <span>

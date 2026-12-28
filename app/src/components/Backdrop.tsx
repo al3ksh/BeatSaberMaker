@@ -4,6 +4,7 @@ import { EXAMPLE_TRACK } from "../lib/exampleTrack";
 import { blockCover } from "../lib/blockCover";
 import { coverBars, coverTint, saberTint } from "../lib/coverTint";
 import { CUT, calm, fitCanvas, move, useFrames } from "../lib/motion";
+import { panelLean, panelWidth } from "../lib/panel";
 import { sharpCover } from "../lib/picture";
 import type { StageKind } from "../scene/stages";
 import { paintScene } from "../scene/track";
@@ -39,10 +40,6 @@ export function useBackdrop(active: boolean, next: BackdropState | "same" | "pau
   }, [active, show, keep, cover, colors?.left, colors?.right, dark, track?.sample, track?.bpm, track?.stage]);
 }
 
-/** How far the panel's edge leans, as a part of the window's height. */
-const LEAN = 0.12;
-export const panelWidth = () => (window.innerWidth <= 1000 ? 350 : 420);
-
 function pictureOf(src: string, bars: number): HTMLElement {
   const art = document.createElement("div");
   art.className = "art";
@@ -54,13 +51,14 @@ function pictureOf(src: string, bars: number): HTMLElement {
 /** The old picture is cut in two along the panel's edge and falls away from the new one. */
 function cutTo(box: HTMLElement, blade: HTMLElement | null, next: HTMLElement) {
   const old = box.lastElementChild as HTMLElement | null;
-  if (!old || calm()) {
+  // Under the picture that grows out of its card there is nothing to cut.
+  if (!old || calm() || document.querySelector(".grow .zoom")) {
     box.replaceChildren(next);
     return;
   }
   const [w, h] = [window.innerWidth, window.innerHeight];
   const middle = panelWidth() + (w - panelWidth()) * 0.52;
-  const lean = (h * LEAN) / 2;
+  const lean = panelLean() / 2;
   const [top, bottom] = [middle + lean, middle - lean];
   while (box.children.length > 1) box.firstElementChild!.remove();
   box.prepend(next);

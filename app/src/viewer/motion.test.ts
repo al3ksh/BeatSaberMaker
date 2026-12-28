@@ -19,10 +19,10 @@ describe("viewer motion", () => {
     expect(jumpY(0.8, 0)).toBeLessThan(0.8);
   });
 
-  it("finishes turning halfway to the player", () => {
+  it("finishes turning while the note is still far away", () => {
     expect(turnProgress(0)).toBe(0);
-    expect(turnProgress(0.25)).toBeCloseTo(0.5, 6);
-    expect(turnProgress(0.5)).toBe(1);
+    expect(turnProgress(0.09)).toBeCloseTo(0.5, 6);
+    expect(turnProgress(0.2)).toBe(1);
   });
 
   it("starts stacked notes on top of each other", () => {

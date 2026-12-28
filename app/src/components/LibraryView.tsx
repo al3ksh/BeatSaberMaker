@@ -1,7 +1,9 @@
 import { Activity, FolderOpen, Play, Search } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type React from "react";
 import { EN, RANK_LABELS_EN } from "../i18n/en";
-import { CUT, calm, move } from "../lib/motion";
+import { leaveWall } from "../lib/leaveWall";
+import { CUT, move } from "../lib/motion";
 import type { ColorPalette, LibraryEntry } from "../types";
 import { useBackdrop } from "./Backdrop";
 import { NoteIcon } from "./icons";
@@ -24,33 +26,9 @@ export interface LibraryViewProps {
   fresh?: ReadonlySet<string>;
   palettes?: ColorPalette[];
   onOpen: (entry: LibraryEntry) => void;
+  onMenu?: (e: React.MouseEvent, entry: LibraryEntry) => void;
   onPreview?: (folder: string) => void;
   onGoToCreate?: () => void;
-}
-
-/** The card's picture grows until it fills the window, then the map opens under it. */
-function growInto(pic: Element | null, open: () => void) {
-  const src = pic?.querySelector("img")?.src;
-  const shell = pic?.closest(".shell");
-  if (!pic || !src || !shell || calm()) return open();
-  const r = pic.getBoundingClientRect();
-  const box = document.createElement("div");
-  box.className = "grow";
-  const art = document.createElement("div");
-  art.className = "art";
-  art.style.backgroundImage = `url("${src}")`;
-  box.append(art);
-  shell.append(box);
-  const inset = `inset(${r.top}px ${window.innerWidth - r.right}px ${window.innerHeight - r.bottom}px ${r.left}px round 9px)`;
-  art.animate([{ clipPath: inset }, { clipPath: "inset(0 0 0 0 round 0)" }], {
-    duration: 360,
-    easing: CUT,
-    fill: "forwards",
-  }).onfinish = () => {
-    open();
-    const fade = box.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 260, delay: 120, fill: "both" });
-    fade.onfinish = () => box.remove();
-  };
 }
 
 function MapCard({
@@ -59,12 +37,14 @@ function MapCard({
   palettes,
   fresh,
   onOpen,
+  onMenu,
 }: {
   entry: LibraryEntry;
   cover: string | undefined;
   palettes?: ColorPalette[];
   fresh: boolean;
   onOpen: () => void;
+  onMenu?: (e: React.MouseEvent) => void;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
   const [seen, setSeen] = useState(typeof IntersectionObserver === "undefined");
@@ -87,7 +67,11 @@ function MapCard({
       type="button"
       className="card"
       data-id={entry.id}
-      onClick={(e) => growInto(e.currentTarget.querySelector(".pic"), onOpen)}
+      onClick={(e) => {
+        leaveWall(e.currentTarget);
+        onOpen();
+      }}
+      onContextMenu={onMenu}
     >
       <span className="pic">
         <Cover src={cover} colors={colors} sample={density?.sample} />
@@ -124,6 +108,7 @@ export function LibraryView({
   fresh,
   palettes,
   onOpen,
+  onMenu,
   onPreview,
   onGoToCreate,
 }: LibraryViewProps) {
@@ -250,6 +235,7 @@ export function LibraryView({
             palettes={palettes}
             fresh={fresh?.has(entry.id) ?? false}
             onOpen={() => onOpen(entry)}
+            onMenu={(e) => onMenu?.(e, entry)}
           />
         ))}
       </div>

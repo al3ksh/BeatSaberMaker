@@ -22,7 +22,7 @@ import { type Light, type StageKind, STAGES } from "./stages";
 
 const FAR = 52;
 const SPEED = 13;
-const CUT_S = 0.5;
+const CUT_S = 0.34;
 const LANE = 0.6;
 const HALF = 2 * LANE;
 const BLOCK = 0.46;
@@ -240,12 +240,12 @@ function halves(v: View, past: number, n: number[], l: Light) {
   const [t, hand, lane, , dir] = n;
   const c = hand ? l.right : l.left;
   const turn = TURN[dir] ?? 0;
-  const alpha = Math.min(1, (1 - p) * 1.7);
-  const heat = Math.max(0, 1 - p * 1.7);
+  const alpha = Math.min(1, (1 - p) * 1.2);
+  const heat = 0.6 * Math.max(0, 1 - p * 1.7);
   const base = g.getTransform();
   for (const side of [-1, 1]) {
-    const apart = side * (0.06 + 0.75 * (1 - (1 - p) ** 2));
-    const spin = side * p * (1 + chance(t + lane + side)) + turn;
+    const apart = side * (0.04 + 0.4 * (1 - (1 - p) ** 2));
+    const spin = side * p * (0.2 + 0.25 * chance(t + lane + side)) + turn;
     const slice = (depth: number) => {
       const [px, py, k] = at(
         v,
@@ -308,11 +308,11 @@ function burst(v: View, past: number, n: number[], l: Light) {
         g.fillStyle = css(color);
         shape(g, [ends[0], [px + flat[0] * w, py + flat[1] * w], ends[1], [px - flat[0] * w, py - flat[1] * w]]);
       }
-      spot(g, px, py, k * (0.5 + q * 0.7), c, 0.85 * (1 - q));
-      spot(g, px, py, k * 0.34, WHITE, 0.8 * (1 - q) ** 2);
+      spot(g, px, py, k * (0.4 + q * 0.4), c, 0.5 * (1 - q));
+      spot(g, px, py, k * 0.24, WHITE, 0.5 * (1 - q) ** 2);
     }
     const p = past / CUT_S;
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 7; i++) {
       const r = (s: number) => chance(t * 3.1 + lane * 5.3 + i * 1.7 + s * 11.9);
       const life = 0.45 + r(5) * 0.55;
       const u = p / life;

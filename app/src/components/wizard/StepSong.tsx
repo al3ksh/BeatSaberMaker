@@ -31,6 +31,8 @@ export interface StepSongProps {
   covers?: Record<string, string>;
   onOpenMap?: (entry: LibraryEntry) => void;
   onChange: (next: SongDraft) => void;
+  onMapMenu?: (e: React.MouseEvent, entry: LibraryEntry) => void;
+  onSongMenu?: (e: React.MouseEvent, item: YouTubeItem, pick: () => void) => void;
 }
 
 const S = EN.wizard.song;
@@ -38,6 +40,10 @@ const RECENT = 3;
 
 function isLikelyYouTubeUrl(text: string): boolean {
   return /^https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)\//i.test(text.trim());
+}
+
+function isSpotifyLink(text: string): boolean {
+  return /^(?:https?:\/\/(?:open\.spotify\.com|spotify\.link|spotify\.app\.link)\/|spotify:)/i.test(text.trim());
 }
 
 function stemFromPath(filePath: string): string {
@@ -68,7 +74,15 @@ export function fromFile(path: string): SongDraft {
 }
 
 /** The left panel of New Map: find a song on YouTube or on this PC. */
-export function StepSong({ song, recent = [], covers, onOpenMap, onChange }: StepSongProps) {
+export function StepSong({
+  song,
+  recent = [],
+  covers,
+  onOpenMap,
+  onChange,
+  onMapMenu,
+  onSongMenu,
+}: StepSongProps) {
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [results, setResults] = useState<YouTubeItem[]>([]);
@@ -81,7 +95,8 @@ export function StepSong({ song, recent = [], covers, onOpenMap, onChange }: Ste
     const q = query.trim();
     if (!q || busy) return;
     const isUrl = isLikelyYouTubeUrl(q);
-    setBusy(isUrl ? S.resolving : S.searching);
+    const isSpotify = isSpotifyLink(q);
+    setBusy(isUrl ? S.resolving : isSpotify ? S.matching : S.searching);
     setErrorMsg(null);
     try {
       if (isUrl) {
@@ -89,7 +104,10 @@ export function StepSong({ song, recent = [], covers, onOpenMap, onChange }: Ste
         setResults([item]);
         onChange(fromItem(item));
       } else {
-        setResults(await window.bsm.searchYouTube(q));
+        const found = await window.bsm.searchYouTube(q);
+        setResults(found);
+        // The link names one song; the others stay in the list in case the match is wrong.
+        if (isSpotify && found[0]) onChange(fromItem(found[0]));
       }
       setHasSearched(true);
       field.current?.blur();
@@ -178,6 +196,7 @@ export function StepSong({ song, recent = [], covers, onOpenMap, onChange }: Ste
                 aria-pressed={selected}
                 // Picking the chosen song again lets go of it.
                 onClick={() => onChange(selected ? EMPTY_SONG : fromItem(item))}
+                onContextMenu={(e) => onSongMenu?.(e, item, () => onChange(fromItem(item)))}
               >
                 <Thumb src={item.thumbnail_url} over={<Check />} />
                 <span>
@@ -197,7 +216,13 @@ export function StepSong({ song, recent = [], covers, onOpenMap, onChange }: Ste
           <h2>{S.recentMaps}</h2>
           <div className="list">
             {recent.slice(0, RECENT).map((entry) => (
-              <button key={entry.id} type="button" className="row" onClick={() => onOpenMap?.(entry)}>
+              <button
+                key={entry.id}
+                type="button"
+                className="row"
+                onClick={() => onOpenMap?.(entry)}
+                onContextMenu={(e) => onMapMenu?.(e, entry)}
+              >
                 <span className="th">
                   <Cover src={covers?.[entry.id]} />
                   <em>

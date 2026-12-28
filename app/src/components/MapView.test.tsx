@@ -46,7 +46,7 @@ function open() {
 const button = (name: RegExp) => screen.getByRole("button", { name });
 
 describe("MapView", () => {
-  it("previews, regenerates, exports and asks before deleting", async () => {
+  it("previews, regenerates, exports and deletes", async () => {
     const exportMapZip = vi.fn(async () => "C:\\Exp\\GHOST.zip");
     (window as unknown as { bsm: unknown }).bsm = { exportMapZip };
     const calls = open();
@@ -59,9 +59,7 @@ describe("MapView", () => {
     expect(await screen.findByText(/zip archive saved/i)).toBeInTheDocument();
 
     fireEvent.click(button(/^delete$/i));
-    expect(calls.onDelete).not.toHaveBeenCalled();
-    fireEvent.click(button(/confirm delete/i));
-    expect(calls.onDelete).toHaveBeenCalledWith(ENTRY);
+    expect(calls.onDelete).toHaveBeenLastCalledWith(ENTRY);
     fireEvent.click(button(/all maps/i));
     expect(calls.onBack).toHaveBeenCalled();
   });
@@ -71,7 +69,7 @@ describe("MapView", () => {
     fireEvent.click(button(/regenerate/i), { shiftKey: true });
     expect(calls.onRegenerate).toHaveBeenCalledWith(ENTRY, true);
     fireEvent.click(button(/^delete$/i), { shiftKey: true });
-    expect(calls.onDelete).toHaveBeenCalledWith(ENTRY);
+    expect(calls.onDelete).toHaveBeenCalledWith(ENTRY, true);
   });
 
   it("counts what the chosen level has, or the whole map when an old one did not say", async () => {

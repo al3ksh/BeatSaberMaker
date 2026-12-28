@@ -175,7 +175,6 @@ export function NotesLayer({
         const turn = turnProgress(progress);
         // the shortest way round from upright
         const target = Math.atan2(Math.sin(rotZ), Math.cos(rotZ));
-        const wobble = Math.sin(Math.PI * turn) * 0.9;
         const scale = 0.2 + 0.8 * computeSpawnFade(t, note.timeS, lead, 0.1);
         const head = chainHeads.has(`${note.beat}:${note.x}:${note.y}:${note.color}`);
         // a chain's head is a shortened block, pushed away from its links
@@ -186,11 +185,7 @@ export function NotesLayer({
           jumpY(wy, progress, startLayers.get(note) ?? 0) + Math.cos(rotZ) * shift,
           approachZ(timeToHit, halfJumpDurationSec, njs),
         );
-        dummy.rotation.set(
-          (noteRand(note.timeS, note.x, note.y, 20) - 0.5) * wobble,
-          (noteRand(note.timeS, note.x, note.y, 21) - 0.5) * wobble,
-          target * turn,
-        );
+        dummy.rotation.set(0, 0, target * turn);
         dummy.scale.set(scale, head ? scale * 0.72 : scale, scale);
         dummy.updateMatrix();
 
@@ -257,9 +252,9 @@ export function NotesLayer({
             zCut,
           );
           dummy.rotation.set(
-            (rs - 0.5) * 2.2 * easeOut,
-            side * (0.25 + rs * 0.7) * easeOut,
-            cutRot - side * (0.1 + r1 * 0.3) * easeOut,
+            (rs - 0.5) * 0.7 * easeOut,
+            side * (0.15 + rs * 0.25) * easeOut,
+            cutRot - side * (0.05 + r1 * 0.12) * easeOut,
           );
           dummy.scale.setScalar(shrink);
           dummy.updateMatrix();
