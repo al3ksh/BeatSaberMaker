@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from bsmaker.formats.model import Arc, Bomb, Chain, LightEvent, Note, Obstacle
+from bsmaker.grouplights import GroupLights
 from bsmaker.looks import RGB, Palette
 
 _RANK_NUMBERS = {"Easy": 1, "Normal": 3, "Hard": 5, "Expert": 7, "ExpertPlus": 9}
@@ -126,7 +127,8 @@ def _multiplier(v: float) -> float:
     return 1 if v == 1 else v
 
 
-def _difficulty_json(level: LevelData, bpm: float, lights: Sequence[LightEvent]) -> dict:
+def _difficulty_json(level: LevelData, bpm: float, lights: Sequence[LightEvent],
+                     groups: GroupLights | None = None) -> dict:
     def beat(t: float) -> float:
         return t * bpm / 60.0
 
@@ -150,12 +152,15 @@ def _difficulty_json(level: LevelData, bpm: float, lights: Sequence[LightEvent])
         "waypoints": [],
         "basicBeatmapEvents": [{"b": beat(e.time_s), "et": e.type, "i": e.value, "f": e.float_value}
                                for e in sorted(lights, key=lambda e: (e.time_s, e.type))],
-        "colorBoostBeatmapEvents": [],
-        "lightColorEventBoxGroups": [], "lightRotationEventBoxGroups": [],
-        "lightTranslationEventBoxGroups": [], "vfxEventBoxGroups": [],
+        "colorBoostBeatmapEvents": groups.boost if groups else [],
+        "lightColorEventBoxGroups": groups.color if groups else [],
+        "lightRotationEventBoxGroups": groups.rotation if groups else [],
+        "lightTranslationEventBoxGroups": groups.translation if groups else [],
+        "vfxEventBoxGroups": [],
         "_fxEventsCollection": {"_il": [], "_fl": []},
         "basicEventTypesWithKeywords": {"d": []},
-        "useNormalEventsAsCompatibleEvents": True,
+        # with group lights the game must not also turn the basic events into its own
+        "useNormalEventsAsCompatibleEvents": groups is None,
     }
 
 
@@ -189,7 +194,8 @@ def write_map_multi(folder: Path, *, title: str, artist: str, bpm: float, levels
                     audio_src: Path, overwrite: bool = False,
                     cover_src: Path | None = None,
                     ffmpeg_path: Path | None = None,
-                    colors: Palette | None = None) -> Path:
+                    colors: Palette | None = None,
+                    group_lights: GroupLights | None = None) -> Path:
     """Write one v3 difficulty file per level (ascending rank order in Info).
 
     Layer objects are placed on the beat grid from their `time_s` and `bpm`; their own
@@ -254,7 +260,7 @@ def write_map_multi(folder: Path, *, title: str, artist: str, bpm: float, levels
     }
     if colors is not None:
         _apply_colors(info, environment, colors)
-    diffs = {f"{lv.rank}Standard.dat": _difficulty_json(lv, bpm, lights) for lv in ordered}
+    diffs = {f"{lv.rank}Standard.dat": _difficulty_json(lv, bpm, lights, group_lights) for lv in ordered}
 
     tmp = folder.with_name(folder.name + ".tmp-writing")
     if tmp.exists():

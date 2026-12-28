@@ -21,6 +21,7 @@ from bsmaker.formats.events import to_events
 from bsmaker.formats.layer_tokens import SUPPORTED_ENVIRONMENTS
 from bsmaker.formats.model import Arc, Bomb, Chain, Layers, Note, Obstacle
 from bsmaker.formats.writer import LevelData, write_map_multi
+from bsmaker.grouplights import build_group_lights, retime
 from bsmaker.layers_generate import LayerModels, generate_decor, generate_lights
 from bsmaker.looks import parse_colors, resolve_look, song_key
 from bsmaker.models.ornaments.sample import OrnamentReport, sample_ornaments, soften_arcs
@@ -580,6 +581,10 @@ def generate_map(
         densest.grid.offset_s, duration_s, lights, layer_stats, seed, device,
         use_rules=lights_rules, is_cancelled=is_cancelled,
     )
+    group_lights = build_group_lights(
+        light_events, densest.notes, environment, bpm=base_grid.bpm, offset_s=densest.grid.offset_s,
+        duration_s=duration_s, level=lights, seed=seed,
+    )
 
     for lv in built:
         lv_layers = Layers(
@@ -594,6 +599,9 @@ def generate_map(
         light_events = [replace(e, time_s=float(warp.to_song(e.time_s)),
                                 beat=float(to_beats(warp.to_song(e.time_s), base_grid.bpm)))
                         for e in light_events]
+        if group_lights is not None:
+            group_lights = retime(group_lights, lambda b: float(
+                to_beats(warp.to_song(b * 60.0 / base_grid.bpm), base_grid.bpm)))
     tracker.emit("layers", 92)
 
     warnings: list[str] = list(extra_warnings)
@@ -643,7 +651,7 @@ def generate_map(
             folder, title=name, artist=clean_artist, bpm=base_grid.bpm,
             levels=level_data, lights=light_events, environment=environment,
             audio_src=audio_path, overwrite=overwrite,
-            cover_src=cover_src, ffmpeg_path=ffmpeg_path, colors=palette,
+            cover_src=cover_src, ffmpeg_path=ffmpeg_path, colors=palette, group_lights=group_lights,
         )
     except FileExistsError:
         raise

@@ -41,7 +41,7 @@ def test_auto_is_deterministic():
     env, pal = resolve_look("some song", "auto", "auto")
     assert resolve_look("some song", "auto", "auto") == (env, pal)
     # pinned: a changed value means every song gets a new look
-    assert (env, pal.id) == ('KaleidoscopeEnvironment', 'violet-white')
+    assert (env, pal.id) == ('FitBeatEnvironment', 'violet-white')
 
 
 def test_auto_varies_and_favours_the_recommended_palettes():
@@ -49,7 +49,9 @@ def test_auto_varies_and_favours_the_recommended_palettes():
     looks = [resolve_look(f"song {i}", "auto", "auto") for i in range(n)]
     envs = Counter(e for e, _ in looks)
     pals = Counter(p.id for _, p in looks)
-    assert set(envs) == set(SUPPORTED_ENVIRONMENTS)
+    assert set(envs) == {e for e, w in ENVIRONMENT_WEIGHTS.items() if w}
+    assert [e for e, w in ENVIRONMENT_WEIGHTS.items() if w < 1] == ["HipHopEnvironment"]
+    assert resolve_look("k", "HipHopEnvironment", "default")[0] == "HipHopEnvironment"
     assert set(pals) == {p.id for p in PALETTES}
     assert 0.45 < (pals["white-black"] + pals["violet-white"]) / n < 0.55
     assert min(pals["white-black"], pals["violet-white"]) > 2 * max(

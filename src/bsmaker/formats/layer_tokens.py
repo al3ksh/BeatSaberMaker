@@ -14,11 +14,16 @@ TRAINING_ENVIRONMENTS = (
     "DefaultEnvironment", "BigMirrorEnvironment", "NiceEnvironment", "TriangleEnvironment",
     "PanicEnvironment", "OriginsEnvironment", "DragonsEnvironment", "TimbalandEnvironment",
     "BTSEnvironment", "KaleidoscopeEnvironment")
-# offered when generating: these light up from the same basic events
+# offered when generating; the first group lights up from the same basic events
 SUPPORTED_ENVIRONMENTS = TRAINING_ENVIRONMENTS + (
     "FitBeatEnvironment", "BillieEnvironment", "GagaEnvironment", "LinkinParkEnvironment",
     "GreenDayEnvironment", "KDAEnvironment", "MonstercatEnvironment", "SkrillexEnvironment",
-    "CrabRaveEnvironment", "HalloweenEnvironment", "RocketEnvironment", "InterscopeEnvironment")
+    "CrabRaveEnvironment", "HalloweenEnvironment", "RocketEnvironment", "InterscopeEnvironment",
+    # these need group lights (bsmaker.grouplights)
+    "WeaveEnvironment", "PyroEnvironment", "EDMEnvironment", "TheSecondEnvironment", "LizzoEnvironment",
+    "TheWeekndEnvironment", "RockMixtapeEnvironment", "Dragons2Environment", "Panic2Environment",
+    "QueenEnvironment", "LinkinPark2Environment", "TheRollingStonesEnvironment", "LatticeEnvironment",
+    "DaftPunkEnvironment", "HipHopEnvironment", "ColliderEnvironment")
 DURATION_BEATS = (0.125, 0.25, 0.5, 1.0, 2.0, 4.0)
 ARC_LENGTH_BEATS = (0.5, 1.0, 1.5, 2.0, 3.0, 4.0)
 
