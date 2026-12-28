@@ -246,6 +246,8 @@ export interface BsmApi {
   validateCustomLevels(folder: string): Promise<{ valid: boolean; resolvedPath: string | null }>;
   pickFolder(title?: string): Promise<string | null>;
   pickAudioFile(): Promise<string | null>;
+  /** Path of a file dropped on the window; empty when it has none. */
+  getDroppedFilePath(file: File): string;
   pickCoverImage(): Promise<{ path: string; dataUrl: string } | null>;
   openPath(targetPath: string): Promise<void>;
   openExternalUrl(url: string): Promise<void>;

@@ -106,8 +106,8 @@ export function StepSong({ song, hidden, onChange, onNext }: StepSongProps) {
   function handleDrop(e: React.DragEvent) {
     e.preventDefault();
     setDragging(false);
-    const file = e.dataTransfer.files?.[0] as (File & { path?: string }) | undefined;
-    const path = file?.path;
+    const file = e.dataTransfer.files?.[0];
+    const path = file && window.bsm.getDroppedFilePath(file);
     if (!path || !/\.(mp3|wav|ogg|flac|m4a|aac|opus|webm)$/i.test(path)) return;
     setErrorMsg(null);
     onChange(fromFile(path));

@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type {
   EnginePackProgress,
   LibraryEntry,
@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld("bsm", {
   validateCustomLevels: (folder: string) => ipcRenderer.invoke("bsm:validateCustomLevels", folder),
   pickFolder: (title?: string) => ipcRenderer.invoke("bsm:pickFolder", title),
   pickAudioFile: () => ipcRenderer.invoke("bsm:pickAudioFile"),
+  getDroppedFilePath: (file: File) => webUtils.getPathForFile(file),
   pickCoverImage: () => ipcRenderer.invoke("bsm:pickCoverImage"),
   openPath: (targetPath: string) => ipcRenderer.invoke("bsm:openPath", targetPath),
   openExternalUrl: (url: string) => ipcRenderer.invoke("bsm:openExternalUrl", url),

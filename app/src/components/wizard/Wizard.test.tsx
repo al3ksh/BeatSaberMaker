@@ -181,6 +181,19 @@ describe("Wizard", () => {
     ).toBeInTheDocument();
   });
 
+  it("takes a song dropped on the window", async () => {
+    const getDroppedFilePath = vi.fn((file: File) => `C:\\Music\\${file.name}`);
+    (window as unknown as { bsm: unknown }).bsm = { getDroppedFilePath };
+    render(<Wizard regenerateTarget={null} onClearRegenerate={vi.fn()} onGoToQueue={vi.fn()} />);
+
+    const target = screen.getByRole("button", { name: /drop an audio file/i });
+    fireEvent.drop(target, { dataTransfer: { files: [new File([""], "notes.txt")] } });
+    expect(screen.getByRole("button", { name: /next/i })).toBeDisabled();
+    fireEvent.drop(target, { dataTransfer: { files: [new File([""], "my song.mp3")] } });
+    await waitFor(() => expect(screen.getByRole("button", { name: /next/i })).not.toBeDisabled());
+    expect(screen.getByDisplayValue("my song")).toBeInTheDocument();
+  });
+
   it("opens Step 2 for regenerate target and enqueues with regenerateId", async () => {
     const entry = makeLibraryEntry();
     const enqueueGeneration = vi.fn(async () => makeQueuedItem(entry.title));
