@@ -15,7 +15,8 @@ import {
   RANK_LABELS_EN,
   STYLE_LABELS_EN,
 } from "../../i18n/en";
-import type { MapGenerationConfig } from "../../types";
+import { colorOptions } from "../../lib/mapColors";
+import type { ColorPalette, MapGenerationConfig } from "../../types";
 import {
   Badge,
   type BadgeVariant,
@@ -47,7 +48,8 @@ export const PACK_DEFAULT_CONFIG: MapGenerationConfig = {
   styles: [],
   ornaments: null,
   lights: 2,
-  environment: "DefaultEnvironment",
+  environment: "auto",
+  colors: "auto",
   seed: 0,
   lightsRules: false,
 };
@@ -96,6 +98,7 @@ export interface StepMapProps {
   config: MapGenerationConfig;
   isRegenerate: boolean;
   isSubmitting?: boolean;
+  palettes?: ColorPalette[];
   onChange: (next: MapGenerationConfig) => void;
   onBack: () => void;
   onGenerate: () => void;
@@ -124,6 +127,7 @@ export function StepMap({
   config,
   isRegenerate,
   isSubmitting = false,
+  palettes,
   onChange,
   onBack,
   onGenerate,
@@ -401,6 +405,18 @@ export function StepMap({
               </div>
 
               <div className="space-y-1 text-xs">
+                <span className="block text-zinc-400 font-medium">
+                  {EN.wizard.map.colorsLabel}
+                </span>
+                <Select
+                  ariaLabel={EN.wizard.map.colorsLabel}
+                  value={config.colors ?? "auto"}
+                  options={colorOptions(palettes, config.colors)}
+                  onChange={(colors) => onChange({ ...config, colors })}
+                />
+              </div>
+
+              <div className="space-y-1 text-xs sm:col-span-2">
                 <label htmlFor="bsm-seed-input" className="block text-zinc-400 font-medium">
                   {EN.wizard.map.seedLabel}
                 </label>

@@ -19,6 +19,7 @@ import {
   isHitObjectVisible,
 } from "../visibility";
 import { createSoftGlowTexture } from "../textures";
+import { ARROW_TINT_DARK, ARROW_TINT_LIGHT, RIM_COLOR, RIM_SCALE, type HandColors } from "../colors";
 
 const MAX_NOTE_INSTANCES = 512;
 const MAX_CUT_HALVES = 256;
@@ -33,11 +34,6 @@ function noteRand(timeS: number, x: number, y: number, k: number): number {
   const v = Math.sin(timeS * 12.9898 + x * 78.233 + y * 37.719 + k * 4.581) * 43758.5453;
   return v - Math.floor(v);
 }
-
-const LEFT_COLOR = new THREE.Color("#dc142c");
-const RIGHT_COLOR = new THREE.Color("#1864f5");
-const LEFT_GLOW = new THREE.Color(2.4, 0.26, 0.42);
-const RIGHT_GLOW = new THREE.Color(0.28, 1.25, 2.8);
 
 function createArrowGeometry(): THREE.BufferGeometry {
   // Sleek Beat Saber-style chevron pointing +Y inside the flat front face
@@ -54,6 +50,7 @@ function createArrowGeometry(): THREE.BufferGeometry {
 
 export interface NotesLayerProps {
   notes: readonly ViewerNote[];
+  hands: readonly [HandColors, HandColors];
   njs: number;
   halfJumpDurationSec: number;
   getTimeS: () => number;
@@ -61,11 +58,13 @@ export interface NotesLayerProps {
 
 export function NotesLayer({
   notes,
+  hands,
   njs,
   halfJumpDurationSec,
   getTimeS,
 }: NotesLayerProps) {
   const bodyMeshRef = useRef<THREE.InstancedMesh>(null);
+  const rimMeshRef = useRef<THREE.InstancedMesh>(null);
   const arrowMeshRef = useRef<THREE.InstancedMesh>(null);
   const dotMeshRef = useRef<THREE.InstancedMesh>(null);
   const cutHalfMeshRef = useRef<THREE.InstancedMesh>(null);
@@ -91,7 +90,7 @@ export function NotesLayer({
 
   useEffect(() => {
     const dummyColor = new THREE.Color(1, 1, 1);
-    for (const ref of [bodyMeshRef, cutHalfMeshRef, cutFaceMeshRef, cutFlashMeshRef, cutSparkMeshRef]) {
+    for (const ref of [bodyMeshRef, arrowMeshRef, dotMeshRef, cutHalfMeshRef, cutFaceMeshRef, cutFlashMeshRef, cutSparkMeshRef]) {
       const mesh = ref.current;
       if (mesh && !mesh.instanceColor) {
         mesh.setColorAt(0, dummyColor);
@@ -135,6 +134,7 @@ export function NotesLayer({
     const visible = queryWindow(notes, t - CUT_EFFECT_DURATION_S, t + halfJumpDurationSec);
 
     let bodyCount = 0;
+    let rimCount = 0;
     let arrowCount = 0;
     let dotCount = 0;
     let halfCount = 0;
@@ -149,8 +149,10 @@ export function NotesLayer({
       const wx = gridX(note.x);
       const wy = gridY(note.y);
       const rotZ = cutDirectionAngleRad(note.direction, note.angleOffset);
-      const handColor = note.color === 0 ? LEFT_COLOR : RIGHT_COLOR;
-      const glowColor = note.color === 0 ? LEFT_GLOW : RIGHT_GLOW;
+      const hand = hands[note.color];
+      const handColor = hand.body;
+      const glowColor = hand.glow;
+      const arrowTint = hand.bright ? ARROW_TINT_DARK : ARROW_TINT_LIGHT;
 
       if (isHitObjectVisible(note.timeS, t, halfJumpDurationSec)) {
         if (bodyCount >= MAX_NOTE_INSTANCES) continue;
@@ -167,6 +169,15 @@ export function NotesLayer({
         bodyMesh.setColorAt(bodyCount, handColor);
         bodyCount += 1;
 
+        // Near-black blocks would vanish on the dark stage: draw a light edge around them
+        const rimMesh = rimMeshRef.current;
+        if (rimMesh && hand.dark) {
+          dummy.scale.setScalar(scale * RIM_SCALE);
+          dummy.updateMatrix();
+          rimMesh.setMatrixAt(rimCount, dummy.matrix);
+          rimCount += 1;
+        }
+
         const zFront = wz + faceOffset * scale;
         if (isDotDirection(note.direction)) {
           arrowDummy.position.set(wx, wy, zFront);
@@ -174,6 +185,7 @@ export function NotesLayer({
           arrowDummy.scale.setScalar(scale);
           arrowDummy.updateMatrix();
           dotMesh.setMatrixAt(dotCount, arrowDummy.matrix);
+          dotMesh.setColorAt(dotCount, arrowTint);
           dotCount += 1;
         } else {
           arrowDummy.position.set(wx, wy, zFront);
@@ -181,6 +193,7 @@ export function NotesLayer({
           arrowDummy.scale.setScalar(scale);
           arrowDummy.updateMatrix();
           arrowMesh.setMatrixAt(arrowCount, arrowDummy.matrix);
+          arrowMesh.setColorAt(arrowCount, arrowTint);
           arrowCount += 1;
         }
         continue;
@@ -301,9 +314,17 @@ export function NotesLayer({
 
     arrowMesh.count = arrowCount;
     arrowMesh.instanceMatrix.needsUpdate = true;
+    if (arrowMesh.instanceColor) arrowMesh.instanceColor.needsUpdate = true;
+
+    const rimMesh = rimMeshRef.current;
+    if (rimMesh) {
+      rimMesh.count = rimCount;
+      rimMesh.instanceMatrix.needsUpdate = true;
+    }
 
     dotMesh.count = dotCount;
     dotMesh.instanceMatrix.needsUpdate = true;
+    if (dotMesh.instanceColor) dotMesh.instanceColor.needsUpdate = true;
 
     if (cutHalfMesh) {
       cutHalfMesh.count = halfCount;
@@ -344,6 +365,15 @@ export function NotesLayer({
           clearcoatRoughness={0.12}
           envMapIntensity={1.3}
         />
+      </instancedMesh>
+
+      <instancedMesh
+        ref={rimMeshRef}
+        args={[bodyGeo, undefined, MAX_NOTE_INSTANCES]}
+        count={0}
+        frustumCulled={false}
+      >
+        <meshBasicMaterial color={RIM_COLOR} side={THREE.BackSide} />
       </instancedMesh>
 
       <instancedMesh

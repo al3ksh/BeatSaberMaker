@@ -19,6 +19,13 @@ export interface YouTubeItem {
   thumbnail_url: string | null;
 }
 
+export interface ColorPalette {
+  id: string;
+  label: string;
+  left: string;
+  right: string;
+}
+
 export interface EngineInfo {
   version: string;
   cuda_available: boolean;
@@ -28,6 +35,8 @@ export interface EngineInfo {
   has_layer_models: boolean;
   missing_layer_models: string[];
   environments: string[];
+  /** Absent from older engines. */
+  palettes?: ColorPalette[];
   styles: string[];
 }
 
@@ -39,6 +48,8 @@ export interface MapGenerationConfig {
   ornaments: number | null;
   lights: number;
   environment: string;
+  /** "auto", "default" or a palette id; missing in older saved data means "auto". */
+  colors?: string;
   seed: number;
   lightsRules: boolean;
 }
@@ -79,6 +90,8 @@ export interface GenerateOutput {
   n_bombs: number;
   n_lights: number;
   environment: string;
+  /** Palette id or "default"; absent from older engines. */
+  colors?: string;
   warnings: string[];
   used_rule_lights: boolean;
   device_used: string;
@@ -104,6 +117,7 @@ export interface LibraryEntry {
   nBombs: number;
   nLights: number;
   environment: string;
+  colors?: string;
   audioCachePath: string;
   coverCachePath: string | null;
   config: MapGenerationConfig;
@@ -177,6 +191,19 @@ export interface StartupState {
   info: EngineInfo | null;
 }
 
+export type MapRgb = [number, number, number];
+
+/** A map's own colours (0-1); a missing field means the viewer's fixed colour. */
+export interface MapColors {
+  left?: MapRgb;
+  right?: MapRgb;
+  envLeft?: MapRgb;
+  envRight?: MapRgb;
+  obstacle?: MapRgb;
+  envLeftBoost?: MapRgb;
+  envRightBoost?: MapRgb;
+}
+
 export interface ViewerDifficultyRaw {
   characteristic: string;
   rank: string;
@@ -185,6 +212,7 @@ export interface ViewerDifficultyRaw {
   njs: number;
   njsOffset: number;
   raw: Record<string, unknown>;
+  colors?: MapColors;
 }
 
 export interface ViewerMapPackage {

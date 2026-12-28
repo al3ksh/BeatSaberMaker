@@ -1,9 +1,11 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Environment, Lightformer, OrbitControls } from "@react-three/drei";
 import { Bloom, EffectComposer, Vignette } from "@react-three/postprocessing";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
+import type { MapColors } from "../../types";
 import type { ParsedDifficultyData } from "../types";
+import { resolveViewerColors } from "../colors";
 import { CAMERA_PRESETS, type CameraPreset } from "../geometry";
 import type { ViewerQualityMode } from "../viewerPrefs";
 import { TrackEnvironment } from "./TrackEnvironment";
@@ -87,6 +89,7 @@ function FpsProbe() {
 
 export interface ViewerSceneProps {
   difficulty: ParsedDifficultyData;
+  colors?: MapColors;
   njs: number;
   halfJumpDurationSec: number;
   cameraPreset: CameraPreset;
@@ -97,6 +100,7 @@ export interface ViewerSceneProps {
 
 export function ViewerScene({
   difficulty,
+  colors,
   njs,
   halfJumpDurationSec,
   cameraPreset,
@@ -105,6 +109,7 @@ export function ViewerScene({
   children,
 }: ViewerSceneProps) {
   const initialCam = CAMERA_PRESETS[cameraPreset];
+  const viewerColors = useMemo(() => resolveViewerColors(colors), [colors]);
 
   return (
     <Canvas
@@ -151,10 +156,15 @@ export function ViewerScene({
       <FpsProbe />
       <EnvMapIntensityBridge />
       <CameraRig preset={cameraPreset} />
-      <DefaultEnvironmentLights lightEvents={difficulty.lightEvents} getTimeS={getTimeS} />
+      <DefaultEnvironmentLights
+        lightEvents={difficulty.lightEvents}
+        colors={colors}
+        getTimeS={getTimeS}
+      />
       <TrackEnvironment cameraPreset={cameraPreset} />
       <NotesLayer
         notes={difficulty.notes}
+        hands={viewerColors.hands}
         njs={njs}
         halfJumpDurationSec={halfJumpDurationSec}
         getTimeS={getTimeS}
@@ -162,6 +172,7 @@ export function ViewerScene({
       <WallsAndBombsLayer
         bombs={difficulty.bombs}
         obstacles={difficulty.obstacles}
+        obstacleColor={viewerColors.obstacle}
         njs={njs}
         halfJumpDurationSec={halfJumpDurationSec}
         getTimeS={getTimeS}
@@ -169,6 +180,7 @@ export function ViewerScene({
       <ArcsAndChainsLayer
         arcs={difficulty.arcs}
         chains={difficulty.chains}
+        hands={viewerColors.hands}
         njs={njs}
         halfJumpDurationSec={halfJumpDurationSec}
         getTimeS={getTimeS}

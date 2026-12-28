@@ -207,8 +207,14 @@ export function parseDifficultyData(
     })
     .sort((a, b) => a.timeS - b.timeS);
 
-  const lightEvents: ViewerLightEvent[] = arr(raw, "basicBeatmapEvents")
-    .map((e) => {
+  // Colour boost switches are stored apart in v3; they join the stream as type 5, as in v2.
+  const boostEvents = arr(raw, "colorBoostBeatmapEvents").map((e) => ({
+    b: e.b,
+    et: 5,
+    i: e.o ? 1 : 0,
+  }));
+  const lightEvents: ViewerLightEvent[] = [...arr(raw, "basicBeatmapEvents"), ...boostEvents]
+    .map((e: Record<string, unknown>) => {
       const beat = num(e.b);
       return {
         beat,

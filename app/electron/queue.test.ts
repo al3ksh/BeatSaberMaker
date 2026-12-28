@@ -325,6 +325,11 @@ describe("QueueManager", () => {
     await waitFor(() => qm.getItems()[0]?.status === "done");
     expect(h.trashed).toEqual([oldFolder]);
     expect((await h.libraryStore.get("regen-1"))?.title).toBe("NewMap");
+    // Saved configs without colors are sent to the engine as "auto".
+    expect(engine.request).toHaveBeenCalledWith(
+      "generate",
+      expect.objectContaining({ colors: "auto" }),
+    );
 
     shouldFail = true;
     await qm.enqueue({

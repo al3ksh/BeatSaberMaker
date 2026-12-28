@@ -13,7 +13,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { EN, RANK_LABELS_EN } from "../../i18n/en";
-import type { ViewerMapPackage } from "../../types";
+import type { MapColors, ViewerMapPackage } from "../../types";
 import { Button, SegmentedControl, cn } from "../../components/ui/primitives";
 import {
   PLAYBACK_RATES,
@@ -51,6 +51,7 @@ import { ViewerScene } from "./ViewerScene";
 const MemoViewerScene = React.memo(ViewerScene);
 
 interface ParsedDiffEntry {
+  colors?: MapColors;
   key: string;
   characteristic: string;
   rank: string;
@@ -176,6 +177,7 @@ export function MapViewer({ folder, onClose, onSwitchFolder }: MapViewerProps) {
         key: `${d.characteristic}:${d.rank}:${idx}`,
         characteristic: d.characteristic,
         rank: d.rank,
+        colors: d.colors,
         data,
         jump,
       };
@@ -557,6 +559,7 @@ export function MapViewer({ folder, onClose, onSwitchFolder }: MapViewerProps) {
             <SceneErrorBoundary>
               <MemoViewerScene
                 difficulty={activeDiff.data}
+                colors={activeDiff.colors}
                 njs={activeDiff.jump.njs}
                 halfJumpDurationSec={activeDiff.jump.halfJumpDurationSec}
                 cameraPreset={cameraPreset}

@@ -613,7 +613,11 @@ def generate_cmd(
         swiatla: int = typer.Option(2, "--swiatla", help="Lights level 0-3 (default: 2)."),
         waz: int | None = typer.Option(
             None, "--waz", help="Snake and dot-stack level 0-3 (default: auto from style)."),
-        tlo: str = typer.Option("Default", "--tlo", help="Environment name (default: Default)."),
+        tlo: str = typer.Option(
+            "auto", "--tlo", help="Environment name (default: auto, picked from the song)."),
+        kolory: str = typer.Option(
+            "auto", "--kolory",
+            help="Colour palette id, default (game colours) or auto (default: picked from the song)."),
         swiatla_reguly: bool = typer.Option(
             False, "--swiatla-reguly", help="Force rule-based lightshow instead of models."),
         timing_ckpt: Path | None = typer.Option(None, "--timing-ckpt", help="Timing checkpoint "
@@ -624,6 +628,7 @@ def generate_cmd(
     from bsmaker.generate import (
         GenerateError, auto_ornaments_level, generate_map, parse_environment, parse_levels,
         require_stats)
+    from bsmaker.looks import parse_colors
 
     if (nps is None) == (levels is None):
         typer.echo("pass either --nps or --levels", err=True)
@@ -649,6 +654,7 @@ def generate_cmd(
         raise typer.Exit(2)
     try:
         environment = parse_environment(tlo)
+        colors = parse_colors(kolory)
     except ValueError as e:
         typer.echo(str(e), err=True)
         raise typer.Exit(2) from None
@@ -694,6 +700,7 @@ def generate_cmd(
             lights=swiatla,
             flow=waz,
             environment=environment,
+            colors=colors,
             lights_rules=swiatla_reguly,
         )
     except (GenerateError, AudioDecodeError, FileExistsError, ValueError, FfmpegMissingError) as e:
@@ -716,7 +723,7 @@ def generate_cmd(
     )
     typer.echo(
         f"{per_level} | {result.n_walls} walls, {result.n_bombs} bombs, "
-        f"{result.n_lights} light events, {result.environment}, "
+        f"{result.n_lights} light events, {result.environment}, colors {result.colors}, "
         f"{result.bpm:.1f} bpm (grid {'steady' if result.grid_steady else 'not steady'})"
     )
 

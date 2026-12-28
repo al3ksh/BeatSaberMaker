@@ -397,6 +397,7 @@ export function App() {
               {tab === "create" && (
                 <Wizard
                   regenerateTarget={regenerateTarget}
+                  palettes={info?.palettes}
                   onClearRegenerate={() => setRegenerateTarget(null)}
                   onGoToQueue={() => setTab("queue")}
                 />
@@ -405,6 +406,7 @@ export function App() {
               {tab === "queue" && (
                 <QueuePanel
                   items={queue.items}
+                  palettes={info?.palettes}
                   onCancel={(id) => {
                     void queue.actions.cancel(id);
                   }}

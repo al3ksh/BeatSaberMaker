@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { buildLightTimeline, evaluateLightsAtTime, type LightChannelState } from "../lights";
+import type { MapColors } from "../../types";
 import type { ViewerLightEvent } from "../types";
 
 const RING_COUNT = 8;
@@ -80,11 +81,13 @@ function updateLaserBeamPair(
 
 export interface DefaultEnvironmentLightsProps {
   lightEvents: readonly ViewerLightEvent[];
+  colors?: MapColors;
   getTimeS: () => number;
 }
 
 export function DefaultEnvironmentLights({
   lightEvents,
+  colors,
   getTimeS,
 }: DefaultEnvironmentLightsProps) {
   const timeline = useMemo(() => buildLightTimeline(lightEvents), [lightEvents]);
@@ -154,7 +157,7 @@ export function DefaultEnvironmentLights({
 
   useFrame(() => {
     const t = getTimeS();
-    const state = evaluateLightsAtTime(timeline, t);
+    const state = evaluateLightsAtTime(timeline, t, colors);
 
     // et 1: Concentric architectural rings + et 8/9 rotation & zoom
     for (let i = 0; i < RING_COUNT; i += 1) {

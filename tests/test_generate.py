@@ -461,6 +461,23 @@ def test_generate_map_validation_errors(models, tmp_path):
         generate_map(audio, nps=3.0, flow=4, **base)
 
 
+def test_auto_look_is_resolved_and_written(models, tmp_path):
+    from bsmaker.looks import resolve_look, song_key
+
+    audio = write_audio(tmp_path / "a.wav")
+    env, pal = resolve_look(song_key(audio), "auto", "auto")
+    res = _gen(models, audio, tmp_path / "out", environment="auto", colors="auto")
+    assert (res.environment, res.colors) == (env, pal.id)
+    info = json.loads((res.folder / "Info.dat").read_text(encoding="utf-8"))
+    assert info["_environmentName"] == env
+    assert info["_colorSchemes"][0]["colorScheme"]["colorSchemeId"] == f"BSM-{pal.id}"
+
+    plain = _gen(models, audio, tmp_path / "plain")
+    assert (plain.environment, plain.colors) == ("DefaultEnvironment", "default")
+    with pytest.raises(ValueError, match="unknown colors"):
+        _gen(models, audio, tmp_path / "bad", colors="nope")
+
+
 def test_lights_rules_flag_and_check_layers_guard(models, tmp_path, monkeypatch):
     audio = write_audio(tmp_path / "a.wav")
     lm = make_layer_models()

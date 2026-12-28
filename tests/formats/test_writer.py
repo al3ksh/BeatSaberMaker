@@ -6,6 +6,7 @@ import pytest
 from bsmaker.formats.model import Arc, Bomb, Chain, LightEvent, Note, Obstacle
 from bsmaker.formats.reader import read_map
 from bsmaker.formats.writer import LevelData, write_map, write_map_multi
+from bsmaker.looks import PALETTES
 
 AUDIO = Path(__file__).parent.parent / "fixtures" / "maps" / "v2_basic" / "song.egg"
 GOLDEN = Path(__file__).parent.parent / "fixtures" / "writer_golden"  # written by the pre-Plan-4 writer
@@ -147,6 +148,36 @@ def test_multi_level_roundtrip_with_layers(tmp_path):
     assert not lay.group_lighting and lay.dropped == 0
     assert by["Easy"].layers.lights == lay.lights and len(by["Easy"].notes) == 1
     assert by["Easy"].layers.bombs == () and by["Easy"].njs == 10.0
+
+
+def test_palette_is_written_like_in_real_maps(tmp_path):
+    pal = PALETTES[0]
+    folder = write_map_multi(tmp_path / "BSM - c", title="T", artist="A", bpm=120.0,
+                             levels=[_expert(), _easy()], environment="NiceEnvironment",
+                             audio_src=AUDIO, colors=pal)
+    info = json.loads((folder / "Info.dat").read_text(encoding="utf-8"))
+    assert info["_version"] == "2.1.0"
+    assert info["_environmentName"] == "NiceEnvironment"
+    assert info["_environmentNames"] == ["NiceEnvironment"]
+    (entry,) = info["_colorSchemes"]
+    assert entry["useOverride"] is True
+    scheme = entry["colorScheme"]
+    assert scheme.pop("colorSchemeId") == f"BSM-{pal.id}"
+    expected = {
+        "saberAColor": ("_colorLeft", pal.left), "saberBColor": ("_colorRight", pal.right),
+        "environmentColor0": ("_envColorLeft", pal.env_left),
+        "environmentColor1": ("_envColorRight", pal.env_right),
+        "obstaclesColor": ("_obstacleColor", pal.wall),
+        "environmentColor0Boost": ("_envColorLeftBoost", pal.boost_left),
+        "environmentColor1Boost": ("_envColorRightBoost", pal.boost_right),
+    }
+    assert scheme == {k: {"r": c[0], "g": c[1], "b": c[2], "a": 1} for k, (_, c) in expected.items()}
+    for bm in info["_difficultyBeatmapSets"][0]["_difficultyBeatmaps"]:
+        assert bm["_beatmapColorSchemeIdx"] == 0 and bm["_environmentNameIdx"] == 0
+        assert bm["_customData"] == {k: {"r": c[0], "g": c[1], "b": c[2]} for k, c in expected.values()}
+    m = read_map(folder, layers=True)
+    assert m.environment == "NiceEnvironment" and m.problems == () and m.requirements == ()
+    assert [d.rank for d in m.difficulties] == ["Easy", "Expert"]
 
 
 def test_object_beats_are_ignored(tmp_path):

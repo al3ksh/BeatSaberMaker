@@ -115,7 +115,8 @@ Main options for `generate`:
 | `--ozdoby` | Ornaments and decoration level 0–3 (default: automatic from density) |
 | `--swiatla` | Lights level 0–3 (default 2) |
 | `--swiatla-reguly` | Use the rule-based lightshow instead of the model |
-| `--tlo` | Environment name (default `Default`) |
+| `--tlo` | Environment name (default `auto`, picked from the song) |
+| `--kolory` | Colour palette id, `default` for the game's colours, or `auto` (default) |
 | `--seed` | Generates a different map for the same song |
 | `--out` | Output folder (default: your `CustomLevels`) |
 | `--overwrite` | Replace an existing `BSM - …` map |

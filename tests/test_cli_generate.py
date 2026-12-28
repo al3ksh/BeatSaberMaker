@@ -10,6 +10,7 @@ from bsmaker.data.layer_stats import write_layer_stats
 from bsmaker.formats.reader import read_map
 from bsmaker.models.common import save_checkpoint
 from bsmaker.playability.layers import check_layers
+from bsmaker.shows import ARC_MIN_S
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_generate import (  # noqa: E402
@@ -64,6 +65,8 @@ def test_cli_generate_to_out_dir(tmp_path, monkeypatch):
     assert r.exit_code == 0, r.output
     assert (out / "BSM - a [nps 3, tech]" / "Info.dat").is_file()
     assert "notes" in r.output and list(levels.iterdir()) == []
+    info = json.loads((out / "BSM - a [nps 3, tech]" / "Info.dat").read_text(encoding="utf-8"))
+    assert info["_colorSchemes"][0]["useOverride"] is True  # colours default to auto
     again = CliRunner().invoke(app, args)
     assert again.exit_code == 1 and "already exists" in again.output
     assert CliRunner().invoke(app, args + ["--overwrite"]).exit_code == 0
@@ -71,6 +74,21 @@ def test_cli_generate_to_out_dir(tmp_path, monkeypatch):
     r = CliRunner().invoke(app, ["generate", str(short), "--nps", "3", "--out", str(out),
                                  "--device", "cpu"])
     assert r.exit_code == 1 and "shorter" in r.output
+
+
+def test_cli_look_options(tmp_path, monkeypatch):
+    _project(tmp_path, monkeypatch)
+    audio = write_audio(tmp_path / "a.wav")
+    out = tmp_path / "out"
+    r = CliRunner().invoke(app, ["generate", str(audio), "--nps", "3", "--style", "tech",
+                                 "--out", str(out), "--device", "cpu",
+                                 "--tlo", "Default", "--kolory", "default"])
+    assert r.exit_code == 0, r.output
+    info = json.loads((out / "BSM - a [nps 3, tech]" / "Info.dat").read_text(encoding="utf-8"))
+    assert info["_environmentName"] == "DefaultEnvironment" and "_colorSchemes" not in info
+    assert "colors default" in r.output
+    bad = CliRunner().invoke(app, ["generate", str(audio), "--nps", "3", "--kolory", "nope"])
+    assert bad.exit_code == 2 and "white-black" in bad.output
 
 
 def test_cli_missing_audio_and_bad_device(tmp_path, monkeypatch):
@@ -177,6 +195,7 @@ def test_cli_generate_option_validation_errors(tmp_path, monkeypatch):
         ["generate", str(audio), "--nps", "3", "--swiatla", "-1"],
         ["generate", str(audio), "--nps", "3", "--tlo", "Space"],
         ["generate", str(audio), "--nps", "3", "--tlo", "DefaultEnvironment"],
+        ["generate", str(audio), "--nps", "3", "--kolory", "nope"],
     ]
     for args in bad_invocations:
         r = CliRunner().invoke(app, args)
@@ -256,7 +275,9 @@ def test_cli_missing_checkpoints_and_stats_warn_once_each_and_write_map(tmp_path
     assert any("ornaments" in w for w in warns)
     assert any("lights-what" in w for w in warns)
     d = read_map(out / "BSM - a [nps 3, balanced]", layers=True).difficulties[0]
-    assert d.layers.arcs == () and d.layers.chains == ()
+    assert d.layers.chains == ()
+    # no learned arcs, only the long ones across breaks
+    assert all(a.tail_time_s - a.time_s >= ARC_MIN_S for a in d.layers.arcs)
     assert len(d.layers.lights) > 0  # fell back to rule lights
 
     # Missing layer_stats.json prints one warning and still writes map

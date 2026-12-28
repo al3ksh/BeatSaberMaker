@@ -15,8 +15,14 @@ from bsmaker.playability.checker import Violation
 WALL_MARGIN_S = 0.1
 BOMB_WINDOW_S = 0.4
 CHAIN_MIN_GAP_S = 0.25
+# An arc leads the saber, so nothing may make it hit a bomb: every cell this close to the arc's
+# path, a moment before and after the bomb's time, is closed for bombs.
+ARC_BOMB_CELLS = 1.5
+ARC_BOMB_WINDOW_S = 0.15
+_ARC_BULGE_CELLS = 4.5  # largest length of the curve's handles; the game and viewers differ below that
 _EPS = 1e-6
-LAYER_RULE_NAMES = ("wall_on_note", "bomb_in_swing", "chain_conflict", "arc_overrun", "wall_on_ornament")
+LAYER_RULE_NAMES = ("wall_on_note", "bomb_in_swing", "chain_conflict", "arc_overrun", "wall_on_ornament",
+                    "bomb_on_arc")
 
 # Cut direction vectors (dx, dy); direction 8 (dot) has none.
 _DIRECTION_VECTORS: dict[int, tuple[int, int]] = {
@@ -125,6 +131,43 @@ def bomb_mask_ok(mask: int, notes: "Sequence[Note] | NoteIndex", time_s: float) 
     return not any(mask >> (y * 4 + x) & 1 for x, y in bomb_forbidden_cells(notes, time_s))
 
 
+def _off_arc(arc: Arc, time_s: float, x: int, y: int) -> float:
+    """Distance in cells from a cell to where the arc can be at a time.
+
+    The arc is a cubic curve with handles along both cut directions. How long the handles are is
+    not certain, so the whole range from a straight line to the widest curve counts as the arc."""
+    length = max(arc.tail_time_s - arc.time_s, 1e-6)
+    f = min(max((time_s - arc.time_s) / length, 0.0), 1.0)
+    to_tail = f * f * (3 - 2 * f)
+    straight = (arc.x + (arc.tx - arc.x) * to_tail, arc.y + (arc.ty - arc.y) * to_tail)
+    bulge = [0.0, 0.0]
+    for direction, share in ((arc.d, 3 * f * (1 - f) ** 2), (arc.td, -3 * f * f * (1 - f))):
+        vec = _DIRECTION_VECTORS.get(direction)
+        if vec is not None:
+            for i in (0, 1):
+                bulge[i] += vec[i] / math.hypot(*vec) * share * _ARC_BULGE_CELLS
+    px, py = x - straight[0], y - straight[1]
+    size = bulge[0] ** 2 + bulge[1] ** 2
+    along = min(max((px * bulge[0] + py * bulge[1]) / size, 0.0), 1.0) if size > 0 else 0.0
+    return math.hypot(px - along * bulge[0], py - along * bulge[1])
+
+
+def arc_cells(arcs: Sequence[Arc], time_s: float) -> set[Cell]:
+    """Cells a bomb at `time_s` must avoid because an arc leads a saber through or next to them."""
+    out: set[Cell] = set()
+    for a in arcs:
+        if not a.time_s - ARC_BOMB_WINDOW_S <= time_s <= a.tail_time_s + ARC_BOMB_WINDOW_S:
+            continue
+        moments = [time_s + k * ARC_BOMB_WINDOW_S / 2 for k in range(-2, 3)]
+        out |= {(x, y) for x in range(4) for y in range(3)
+                if any(_off_arc(a, t, x, y) < ARC_BOMB_CELLS for t in moments)}
+    return out
+
+
+def bomb_on_arc(bomb: Bomb, arcs: Sequence[Arc]) -> bool:
+    return (bomb.x, bomb.y) in arc_cells(arcs, bomb.time_s)
+
+
 def _line_cells(x0: int, y0: int, x1: int, y1: int) -> set[Cell]:
     steps = max(abs(x1 - x0), abs(y1 - y0))
     if steps == 0:
@@ -174,6 +217,8 @@ def check_layers(notes: Sequence[Note], layers: Layers) -> list[Violation]:
     for b in layers.bombs:
         if _in_grid(b.x, b.y) and not bomb_mask_ok(1 << (b.y * 4 + b.x), idx, b.time_s):
             out.append(Violation(b.time_s, -1, "bomb_in_swing"))
+        if bomb_on_arc(b, layers.arcs):
+            out.append(Violation(b.time_s, -1, "bomb_on_arc"))
     for c in layers.chains:
         if not chain_ok(c, idx):
             out.append(Violation(c.time_s, c.color, "chain_conflict"))

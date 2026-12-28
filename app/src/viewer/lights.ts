@@ -1,3 +1,4 @@
+import type { MapColors } from "../types";
 import type { ViewerLightEvent } from "./types";
 
 export type LightColorKind = "off" | "blue" | "red" | "white";
@@ -37,14 +38,26 @@ export interface LightTimeline {
   ringZooms: RingEventKeyframe[];
   leftLaserSpeeds: LaserSpeedKeyframe[];
   rightLaserSpeeds: LaserSpeedKeyframe[];
+  boosts: ViewerLightEvent[];
 }
 
-const RGB_MAP: Record<LightColorKind, [number, number, number]> = {
+export type LightPalette = Record<LightColorKind, [number, number, number]>;
+
+const RGB_MAP: LightPalette = {
   off: [0, 0, 0],
   blue: [0.16, 0.56, 1.0],
   red: [1.0, 0.14, 0.24],
   white: [0.95, 0.98, 1.0],
 };
+
+/** Fixed stage colours with the map's own ones applied; "red" is colour 0, "blue" is colour 1. */
+export function lightPalette(colors: MapColors | undefined, boost: boolean): LightPalette {
+  return {
+    ...RGB_MAP,
+    red: (boost ? colors?.envLeftBoost : undefined) ?? colors?.envLeft ?? RGB_MAP.red,
+    blue: (boost ? colors?.envRightBoost : undefined) ?? colors?.envRight ?? RGB_MAP.blue,
+  };
+}
 
 function decodeValue(value: number): {
   color: LightColorKind;
@@ -76,37 +89,48 @@ function lastIndexAtOrBefore<T extends { timeS: number }>(arr: readonly T[], tim
   return lo;
 }
 
-function makeState(color: LightColorKind, intensity: number): LightChannelState {
-  const [r, g, b] = RGB_MAP[color];
+function makeState(
+  color: LightColorKind,
+  intensity: number,
+  palette: LightPalette,
+): LightChannelState {
+  const [r, g, b] = palette[color];
   return { color, intensity, r, g, b };
 }
 
-function evalChannelAt(events: readonly ViewerLightEvent[], timeS: number): LightChannelState {
+function evalChannelAt(
+  events: readonly ViewerLightEvent[],
+  timeS: number,
+  palette: LightPalette,
+): LightChannelState {
   const idx = lastIndexAtOrBefore(events, timeS);
-  if (idx < 0) return makeState("off", 0);
+  if (idx < 0) return makeState("off", 0, palette);
 
   const ev = events[idx];
   const dt = Math.max(0, timeS - ev.timeS);
   const f = Math.max(0, Math.min(2, ev.floatValue));
   const { color, mode } = decodeValue(ev.value);
 
-  if (mode === "off") return makeState("off", 0);
-  if (mode === "on") return makeState(color, f);
+  if (mode === "off") return makeState("off", 0, palette);
+  if (mode === "on") return makeState(color, f, palette);
   if (mode === "flash") {
     const boost = Math.max(0, 1 - dt / 0.6);
     const intensity = f * (1 + 0.6 * boost * boost);
-    return makeState(color, intensity);
+    return makeState(color, intensity, palette);
   }
   if (mode === "fade") {
     const decay = Math.max(0, 1 - dt / 1.0);
     const intensity = f * 1.45 * decay * decay;
-    return decay <= 0 ? makeState("off", 0) : makeState(color, intensity);
+    return decay <= 0 ? makeState("off", 0, palette) : makeState(color, intensity, palette);
   }
 
   // Transition: smoothly interpolate from settled prior state over 0.5s
-  const prev = idx > 0 ? evalChannelAt(events.slice(0, idx), ev.timeS - 1e-4) : makeState("off", 0);
+  const prev =
+    idx > 0
+      ? evalChannelAt(events.slice(0, idx), ev.timeS - 1e-4, palette)
+      : makeState("off", 0, palette);
   const alpha = Math.min(1, dt / 0.5);
-  const [tr, tg, tb] = RGB_MAP[color];
+  const [tr, tg, tb] = palette[color];
   return {
     color,
     intensity: prev.intensity + (f - prev.intensity) * alpha,
@@ -151,6 +175,7 @@ export function buildLightTimeline(events: readonly ViewerLightEvent[]): LightTi
   const ringZooms: RingEventKeyframe[] = [];
   const leftRaw: ViewerLightEvent[] = [];
   const rightRaw: ViewerLightEvent[] = [];
+  const boosts: ViewerLightEvent[] = [];
 
   let currentRot = 0;
   let zoomToggle = false;
@@ -159,6 +184,8 @@ export function buildLightTimeline(events: readonly ViewerLightEvent[]): LightTi
   for (const ev of events) {
     if (ev.type >= 0 && ev.type <= 4) {
       channels[ev.type as LightGroupId].push(ev);
+    } else if (ev.type === 5) {
+      boosts.push(ev);
     } else if (ev.type === 8) {
       const prev = currentRot;
       currentRot += Math.PI / 6;
@@ -181,6 +208,7 @@ export function buildLightTimeline(events: readonly ViewerLightEvent[]): LightTi
     ringZooms,
     leftLaserSpeeds: buildLaserKeyframes(leftRaw),
     rightLaserSpeeds: buildLaserKeyframes(rightRaw),
+    boosts,
   };
 }
 
@@ -198,14 +226,20 @@ function evalRingValue(
 }
 
 /** Evaluate full DefaultEnvironment lighting state at `timeS` deterministically. */
-export function evaluateLightsAtTime(timeline: LightTimeline, timeS: number): LightsState {
+export function evaluateLightsAtTime(
+  timeline: LightTimeline,
+  timeS: number,
+  colors?: MapColors,
+): LightsState {
+  const boostIdx = lastIndexAtOrBefore(timeline.boosts, timeS);
+  const palette = lightPalette(colors, boostIdx >= 0 && timeline.boosts[boostIdx].value > 0);
   return {
     groups: {
-      0: evalChannelAt(timeline.channels[0], timeS),
-      1: evalChannelAt(timeline.channels[1], timeS),
-      2: evalChannelAt(timeline.channels[2], timeS),
-      3: evalChannelAt(timeline.channels[3], timeS),
-      4: evalChannelAt(timeline.channels[4], timeS),
+      0: evalChannelAt(timeline.channels[0], timeS, palette),
+      1: evalChannelAt(timeline.channels[1], timeS, palette),
+      2: evalChannelAt(timeline.channels[2], timeS, palette),
+      3: evalChannelAt(timeline.channels[3], timeS, palette),
+      4: evalChannelAt(timeline.channels[4], timeS, palette),
     },
     ringRotation: evalRingValue(timeline.ringSpins, timeS, 0),
     ringSpacing: evalRingValue(timeline.ringZooms, timeS, 6.0),

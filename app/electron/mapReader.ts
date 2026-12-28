@@ -1,6 +1,6 @@
 import fsp from "node:fs/promises";
 import path from "node:path";
-import type { ViewerDifficultyRaw, ViewerMapPackage } from "./types";
+import type { MapColors, MapRgb, ViewerDifficultyRaw, ViewerMapPackage } from "./types";
 
 function isPlainFilename(name: unknown): name is string {
   return (
@@ -55,6 +55,53 @@ function mimeForImageExt(ext: string): string | null {
   }
 }
 
+/** [result field, colorScheme key, difficulty _customData key] */
+const COLOR_KEYS: Array<[keyof MapColors, string, string | null]> = [
+  ["left", "saberAColor", "_colorLeft"],
+  ["right", "saberBColor", "_colorRight"],
+  ["envLeft", "environmentColor0", "_envColorLeft"],
+  ["envRight", "environmentColor1", "_envColorRight"],
+  ["obstacle", "obstaclesColor", "_obstacleColor"],
+  ["envLeftBoost", "environmentColor0Boost", null],
+  ["envRightBoost", "environmentColor1Boost", null],
+];
+
+function asObject(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function parseRgb(value: unknown): MapRgb | null {
+  const obj = asObject(value);
+  if (!obj) return null;
+  const channels = [obj.r, obj.g, obj.b];
+  if (!channels.every((c): c is number => typeof c === "number" && Number.isFinite(c))) return null;
+  return channels.map((c) => Math.max(0, Math.min(1, c as number))) as MapRgb;
+}
+
+/** Map colours of one v2 difficulty: the overriding colour scheme first, then its _customData. */
+function readColors(
+  info: Record<string, unknown>,
+  db: Record<string, unknown>,
+): MapColors | undefined {
+  const idx = db._beatmapColorSchemeIdx;
+  const schemes = info._colorSchemes;
+  const entry =
+    Array.isArray(schemes) && typeof idx === "number" && Number.isInteger(idx) && idx >= 0
+      ? asObject(schemes[idx])
+      : null;
+  const scheme = entry?.useOverride === true ? asObject(entry.colorScheme) : null;
+  const custom = asObject(db._customData);
+
+  const colors: MapColors = {};
+  for (const [field, schemeKey, customKey] of COLOR_KEYS) {
+    const rgb = parseRgb(scheme?.[schemeKey]) ?? (customKey ? parseRgb(custom?.[customKey]) : null);
+    if (rgb) colors[field] = rgb;
+  }
+  return Object.keys(colors).length > 0 ? colors : undefined;
+}
+
 const RANK_ORDER: Record<string, number> = {
   Easy: 1,
   Normal: 3,
@@ -94,6 +141,7 @@ export async function readMapFolderForViewer(folderPath: string): Promise<Viewer
     filename: unknown;
     njs: number;
     njsOffset: number;
+    colors?: MapColors;
   }
   const specs: DiffSpec[] = [];
 
@@ -129,6 +177,7 @@ export async function readMapFolderForViewer(folderPath: string): Promise<Viewer
           filename: db._beatmapFilename,
           njs: Number(db._noteJumpMovementSpeed) || 0,
           njsOffset: Number(db._noteJumpStartBeatOffset) || 0,
+          colors: readColors(info, db),
         });
       }
     }
@@ -179,6 +228,7 @@ export async function readMapFolderForViewer(folderPath: string): Promise<Viewer
         njs: spec.njs,
         njsOffset: spec.njsOffset,
         raw,
+        ...(spec.colors ? { colors: spec.colors } : {}),
       });
     } catch {
       // Skip unreadable difficulty files.

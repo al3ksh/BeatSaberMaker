@@ -569,3 +569,17 @@ def test_decor_wall_dropped_on_arc_tail_and_chain_head(all_models, monkeypatch):
     _force_decor(monkeypatch, [20.0], [0], [0])
     obs, _, _ = generate_decor(all_models, _mel(40.0), notes, 2.0, BPM, 40.0, 1, LAYER_STATS, 0, "cpu")
     assert len(obs) == 1  # control: without the ornaments the wall stays
+
+
+def test_decor_masks_keep_bombs_off_arcs():
+    from bsmaker.formats.layer_tokens import WALL_VOCAB, cells_to_mask
+    from bsmaker.formats.model import Arc
+    from bsmaker.layers_generate import _decor_allowed_masks
+    from bsmaker.playability.layers import NoteIndex
+
+    vocab = [cells_to_mask([(0, 0)]), cells_to_mask([(3, 0)]), cells_to_mask([(0, 0), (3, 0)])]
+    arc = Arc(10.0, 20.0, 0, 0, 0, 8, 12.0, 24.0, 0, 0, 8)
+    masks = _decor_allowed_masks(np.array([11.0, 14.0]), np.array([2, 2]), NoteIndex([]), 120.0,
+                                 WALL_VOCAB + 3, vocab, [arc])
+    assert masks[0, WALL_VOCAB:].tolist() == [False, True, False]
+    assert masks[1, WALL_VOCAB:].all()

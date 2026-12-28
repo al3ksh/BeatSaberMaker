@@ -26,6 +26,7 @@ export function formatErrorEn(code: string): string {
 }
 
 export const ENVIRONMENT_LABELS_EN: Record<string, string> = {
+  auto: "Auto (varies by song)",
   DefaultEnvironment: "Default",
   BigMirrorEnvironment: "Big Mirror",
   NiceEnvironment: "Nice",
@@ -164,7 +165,7 @@ export const EN = {
       modePack: "Pack",
       modeCustom: "Custom",
       packSummaryTitle: "Standard Pack",
-      packSummaryDesc: "Hard + Expert + Expert+ difficulties, lights level 2, automatic ornaments, Default environment, random seed.",
+      packSummaryDesc: "Hard + Expert + Expert+ difficulties, lights level 2, automatic ornaments, environment and colors that vary by song, random seed.",
       packSpecs: {
         levels: "Difficulties",
         lights: "Lights",
@@ -172,7 +173,7 @@ export const EN = {
         ornaments: "Ornaments",
         ornamentsValue: "Automatic",
         environment: "Environment",
-        environmentValue: "Default",
+        environmentValue: "Auto",
       },
       customModeLabel: "Density Mode",
       modeLevels: "Difficulty Levels",
@@ -183,6 +184,9 @@ export const EN = {
       ornamentsAuto: "Auto",
       lightsLabel: "Lights",
       environmentLabel: "Environment",
+      colorsLabel: "Colors",
+      colorsAuto: "Auto (varies by song)",
+      colorsDefault: "Game default (red / blue)",
       seedLabel: "Seed",
       randomSeedButton: "Randomize",
       advanced: "Advanced",

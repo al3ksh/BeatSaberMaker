@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { AlertTriangle, ArrowRight, Check } from "lucide-react";
 import { EN, extractErrorCode, formatErrorEn } from "../../i18n/en";
-import type { LibraryEntry, MapGenerationConfig } from "../../types";
+import type { ColorPalette, LibraryEntry, MapGenerationConfig } from "../../types";
 import { QueueAddedNotice } from "../QueueAddedNotice";
 import { cn } from "../ui/primitives";
 import { PACK_DEFAULT_CONFIG, StepMap } from "./StepMap";
@@ -22,12 +22,14 @@ const PACK_SEED_MAX = 2_000_000_000;
 
 export interface WizardProps {
   regenerateTarget: LibraryEntry | null;
+  palettes?: ColorPalette[];
   onClearRegenerate: () => void;
   onGoToQueue?: () => void;
 }
 
 export function Wizard({
   regenerateTarget,
+  palettes,
   onClearRegenerate,
   onGoToQueue,
 }: WizardProps) {
@@ -247,6 +249,7 @@ export function Wizard({
             )}
             <StepMap
               config={config}
+              palettes={palettes}
               isRegenerate={Boolean(regenerateTarget)}
               isSubmitting={submitting}
               onChange={setConfig}

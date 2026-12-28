@@ -14,6 +14,7 @@ import {
   isWallVisible,
 } from "../visibility";
 import { createSoftGlowTexture } from "../textures";
+import type { WallColors } from "../colors";
 
 const MAX_BOMBS = 256;
 const MAX_BOMB_PUFFS = 64;
@@ -86,6 +87,8 @@ const WALL_VERTEX_SHADER = /* glsl */ `
 
 const WALL_FRAGMENT_SHADER = /* glsl */ `
   uniform float uTime;
+  uniform vec3 uFill;
+  uniform vec3 uEdge;
   varying vec3 vBoxPos;
   varying vec3 vBoxSize;
   varying float vFade;
@@ -107,12 +110,10 @@ const WALL_FRAGMENT_SHADER = /* glsl */ `
     float fresnel = pow(1.0 - abs(dot(normalize(vNormalView), viewDir)), 1.5);
     float shimmer = 0.5 + 0.5 * sin((vBoxPos.z * 2.5 + vBoxPos.y * 2.1) - uTime * 3.2);
 
-    vec3 fillCol = vec3(0.95, 0.09, 0.19);
-    vec3 edgeRed = vec3(2.2, 0.25, 0.42);
     vec3 edgeWhite = vec3(2.8, 2.35, 2.5);
 
     float fillAlpha = 0.09 + 0.09 * fresnel + 0.025 * shimmer;
-    vec3 col = mix(fillCol, edgeRed, outerGlow);
+    vec3 col = mix(uFill, uEdge, outerGlow);
     col = mix(col, edgeWhite, innerCore * 0.85);
 
     float dist = length(vViewPos);
@@ -126,6 +127,7 @@ const WALL_FRAGMENT_SHADER = /* glsl */ `
 export interface WallsAndBombsLayerProps {
   bombs: readonly ViewerBomb[];
   obstacles: readonly ViewerObstacle[];
+  obstacleColor: WallColors;
   njs: number;
   halfJumpDurationSec: number;
   getTimeS: () => number;
@@ -134,6 +136,7 @@ export interface WallsAndBombsLayerProps {
 export function WallsAndBombsLayer({
   bombs,
   obstacles,
+  obstacleColor,
   njs,
   halfJumpDurationSec,
   getTimeS,
@@ -155,7 +158,11 @@ export function WallsAndBombsLayer({
   const wallMaterial = useMemo(
     () =>
       new THREE.ShaderMaterial({
-        uniforms: { uTime: { value: 0 } },
+        uniforms: {
+          uTime: { value: 0 },
+          uFill: { value: new THREE.Vector3() },
+          uEdge: { value: new THREE.Vector3() },
+        },
         vertexShader: WALL_VERTEX_SHADER,
         fragmentShader: WALL_FRAGMENT_SHADER,
         transparent: true,
@@ -187,6 +194,8 @@ export function WallsAndBombsLayer({
   useFrame(() => {
     const t = getTimeS();
     wallMaterial.uniforms.uTime.value = t;
+    wallMaterial.uniforms.uFill.value.fromArray(obstacleColor.fill);
+    wallMaterial.uniforms.uEdge.value.fromArray(obstacleColor.edge);
 
     const bombMesh = bombMeshRef.current;
     const puffMesh = bombPuffMeshRef.current;

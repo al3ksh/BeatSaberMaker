@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EN, ERRORS_EN } from "../i18n/en";
 import type { GenerateOutput, LibraryEntry, MapGenerationConfig, QueueItem } from "../types";
@@ -93,6 +93,31 @@ function makeResult(overrides?: Partial<GenerateOutput>): GenerateOutput {
 }
 
 describe("QueuePanel", () => {
+  it("shows the colors label in done details, and nothing for older results", () => {
+    const palettes = [{ id: "mono", label: "White and black", left: "#ffffff", right: "#101010" }];
+    const renderDone = (colors?: string) => {
+      const view = render(
+        <QueuePanel
+          items={[makeItem({ id: "d", status: "done", result: makeResult({ colors }) })]}
+          palettes={palettes}
+          onCancel={vi.fn()}
+          onRetry={vi.fn()}
+          onMove={vi.fn()}
+          onClearFinished={vi.fn()}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Details" }));
+      return view;
+    };
+
+    renderDone("mono");
+    expect(screen.getByText("Colors")).toBeInTheDocument();
+    expect(screen.getByText("White and black")).toBeInTheDocument();
+    cleanup();
+    renderDone();
+    expect(screen.queryByText("Colors")).not.toBeInTheDocument();
+  });
+
   it("renders empty state and triggers onGoToCreate", () => {
     const onGoToCreate = vi.fn();
     render(

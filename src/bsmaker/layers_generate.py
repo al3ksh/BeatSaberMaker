@@ -12,7 +12,7 @@ import torch
 from bsmaker.data.layer_stats import level_rate
 from bsmaker.errors import GenerateCancelled
 from bsmaker.formats.layer_tokens import (
-    WALL_VOCAB, mask_to_cells, token_to_light_event, token_to_wall)
+    WALL_VOCAB, cells_to_mask, mask_to_cells, token_to_light_event, token_to_wall)
 from bsmaker.formats.model import Arc, Bomb, Chain, LightEvent, Note, Obstacle
 from bsmaker.lights_rules import rule_lights
 from bsmaker.models.layers.spec import LIGHTS
@@ -20,7 +20,8 @@ from bsmaker.models.layers.what import LoadedWhat, load_what, sample_layer_value
 from bsmaker.models.layers.when import LoadedWhen, load_when, predict_layer_events
 from bsmaker.models.ornaments.sample import LoadedOrnaments, load_ornaments
 from bsmaker.obstacles_rules import gameplay_obstacles
-from bsmaker.playability.layers import NoteIndex, bomb_mask_ok, ornament_points, wall_ok, wall_on_ornament
+from bsmaker.playability.layers import (
+    NoteIndex, arc_cells, bomb_mask_ok, ornament_points, wall_ok, wall_on_ornament)
 
 log = logging.getLogger(__name__)
 
@@ -116,6 +117,7 @@ def _decor_allowed_masks(
     bpm: float,
     vocab_size: int,
     bomb_vocab: Sequence[int],
+    arcs: Sequence[Arc] = (),
 ) -> np.ndarray:
     masks = np.zeros((len(times), vocab_size), dtype=bool)
     n_wall_tokens = min(WALL_VOCAB, vocab_size)
@@ -124,10 +126,11 @@ def _decor_allowed_masks(
             for tok in range(n_wall_tokens):
                 masks[i, tok] = wall_ok(token_to_wall(ch, tok, t, bpm), note_idx)
         else:
+            led = cells_to_mask(arc_cells(arcs, t))
             for k, cell_mask in enumerate(bomb_vocab):
                 tok = WALL_VOCAB + k
                 if tok < vocab_size:
-                    masks[i, tok] = bomb_mask_ok(cell_mask, note_idx, t)
+                    masks[i, tok] = not cell_mask & led and bomb_mask_ok(cell_mask, note_idx, t)
     return masks
 
 
@@ -238,7 +241,7 @@ def generate_decor(
     )
     note_idx = NoteIndex(notes)
     allowed_masks = _decor_allowed_masks(
-        times, channels, note_idx, bpm, models.decor_what.config.vocab_size, bomb_vocab
+        times, channels, note_idx, bpm, models.decor_what.config.vocab_size, bomb_vocab, arcs
     )
     tokens, _ = sample_layer_values(
         models.decor_what,

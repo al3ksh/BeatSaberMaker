@@ -10,7 +10,7 @@ from bsmaker.formats.model import Arc, Bomb, Chain, Layers, Note, Obstacle
 from bsmaker.playability.layers import (
     _line_cells,
     NoteIndex, arc_ok, bomb_forbidden_cells, bomb_mask_ok, chain_ok, check_layers, wall_cells, wall_ok,
-    wall_on_ornament, ornament_points, LAYER_RULE_NAMES)
+    wall_on_ornament, ornament_points, LAYER_RULE_NAMES, arc_cells, bomb_on_arc)
 
 RULES = ("wall_on_note", "bomb_in_swing", "chain_conflict", "arc_overrun")
 
@@ -228,3 +228,30 @@ def test_check_layers_reports_wall_on_bomb_arc_tail_and_chain_head():
                    Layers((), (w,), (a,), (), (), False, 0),
                    Layers((), (w,), (), (c,), (), False, 0)):
         assert [v.rule for v in check_layers([], layers)] == ["wall_on_ornament"]
+
+
+def test_bomb_on_arc_blocks_the_path_and_its_neighbours():
+    # red arc along the left column, bottom to top, both cuts up
+    arc = Arc(10.0, 20.0, 0, 0, 0, 0, 12.0, 24.0, 0, 2, 0)
+    for t in (10.0, 10.5, 11.0, 11.5, 12.0):
+        closed = arc_cells([arc], t)
+        assert closed and not {x for x, _ in closed} & {2, 3}  # the far side stays open
+    assert (0, 0) in arc_cells([arc], 10.0) and (0, 2) in arc_cells([arc], 12.0)
+    assert (0, 1) in arc_cells([arc], 11.0) and (1, 1) in arc_cells([arc], 11.0)
+    assert arc_cells([arc], 9.8) == set() == arc_cells([arc], 12.2)
+    bomb = Bomb(11.0, 22.0, 0, 1)
+    assert bomb_on_arc(bomb, [arc]) and not bomb_on_arc(Bomb(11.0, 22.0, 3, 1), [arc])
+    layers = Layers((bomb,), (), (arc,), (), (), False, 0)
+    assert [v.rule for v in check_layers([], layers)] == ["bomb_on_arc"]
+    assert "bomb_on_arc" in LAYER_RULE_NAMES
+
+
+def test_bomb_on_arc_covers_a_curve_that_swings_wide():
+    # head cuts left, tail cuts right: the saber swings out over the columns on the left
+    arc = Arc(10.0, 20.0, 1, 3, 1, 2, 12.0, 24.0, 3, 1, 3)
+    assert (1, 1) in arc_cells([arc], 11.0) and (0, 1) not in arc_cells([arc], 10.0)
+
+
+def test_bomb_on_arc_with_dots_and_no_length():
+    dot = Arc(10.0, 20.0, 1, 3, 0, 8, 10.0, 20.0, 3, 0, 8)
+    assert arc_cells([dot], 10.0) == {(3, 0), (2, 0), (3, 1), (2, 1)}

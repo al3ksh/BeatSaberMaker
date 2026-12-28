@@ -26,7 +26,9 @@ import {
   RANK_LABELS_EN,
   formatErrorEn,
 } from "../i18n/en";
+import { colorsLabel } from "../lib/mapColors";
 import type {
+  ColorPalette,
   GenerateOutput,
   MapGenerationConfig,
   QueueItem,
@@ -47,6 +49,7 @@ const LOCAL_STAGES: StageName[] = ["analyzing", "notes", "layers", "writing"];
 const DEFAULT_PACK_LEVELS = ["Hard", "Expert", "ExpertPlus"];
 
 export interface QueuePanelProps {
+  palettes?: ColorPalette[];
   items: QueueItem[];
   onCancel: (id: string) => void;
   onRetry: (id: string) => void;
@@ -153,7 +156,13 @@ function ConfigSummaryBadges({ config }: { config: MapGenerationConfig }) {
   );
 }
 
-function QueueDoneDetails({ result }: { result: GenerateOutput }) {
+function QueueDoneDetails({
+  result,
+  palettes,
+}: {
+  result: GenerateOutput;
+  palettes?: ColorPalette[];
+}) {
   // Walls/bombs differ per difficulty; older engines only report the densest level's counts.
   const perLevelDecor =
     result.levels.length > 1 &&
@@ -220,8 +229,12 @@ function QueueDoneDetails({ result }: { result: GenerateOutput }) {
       <div
         className={
           perLevelDecor
-            ? "grid grid-cols-3 gap-2.5"
-            : "grid grid-cols-2 sm:grid-cols-5 gap-2.5"
+            ? result.colors
+              ? "grid grid-cols-2 sm:grid-cols-4 gap-2.5"
+              : "grid grid-cols-3 gap-2.5"
+            : result.colors
+              ? "grid grid-cols-2 sm:grid-cols-3 gap-2.5"
+              : "grid grid-cols-2 sm:grid-cols-5 gap-2.5"
         }
       >
         <div className="rounded-xl bg-zinc-950/70 border border-zinc-800/80 px-3 py-2">
@@ -263,7 +276,7 @@ function QueueDoneDetails({ result }: { result: GenerateOutput }) {
         <div
           className={cn(
             "rounded-xl bg-zinc-950/70 border border-zinc-800/80 px-3 py-2 min-w-0",
-            !perLevelDecor && "col-span-2 sm:col-span-1",
+            !perLevelDecor && !result.colors && "col-span-2 sm:col-span-1",
           )}
         >
           <div className="text-[11px] text-zinc-500">
@@ -273,6 +286,16 @@ function QueueDoneDetails({ result }: { result: GenerateOutput }) {
             {ENVIRONMENT_LABELS_EN[result.environment] ?? result.environment}
           </div>
         </div>
+        {result.colors && (
+          <div className="rounded-xl bg-zinc-950/70 border border-zinc-800/80 px-3 py-2 min-w-0">
+            <div className="text-[11px] text-zinc-500">
+              {EN.wizard.map.colorsLabel}
+            </div>
+            <div className="text-xs font-medium text-zinc-200 truncate mt-0.5">
+              {colorsLabel(result.colors, palettes)}
+            </div>
+          </div>
+        )}
       </div>
 
       {infoNotices.length > 0 && (
@@ -297,6 +320,7 @@ function QueueDoneDetails({ result }: { result: GenerateOutput }) {
  */
 export function QueuePanel({
   items,
+  palettes,
   onCancel,
   onRetry,
   onMove,
@@ -764,7 +788,7 @@ export function QueuePanel({
                   )}
 
                   {item.status === "done" && item.result && expanded && (
-                    <QueueDoneDetails result={item.result} />
+                    <QueueDoneDetails result={item.result} palettes={palettes} />
                   )}
                 </div>
               );

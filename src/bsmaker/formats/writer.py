@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from bsmaker.formats.model import Arc, Bomb, Chain, LightEvent, Note, Obstacle
+from bsmaker.looks import RGB, Palette
 
 _RANK_NUMBERS = {"Easy": 1, "Normal": 3, "Hard": 5, "Expert": 7, "ExpertPlus": 9}
 _AUTHOR = "BeatSaberMaker"
@@ -150,15 +151,41 @@ def _difficulty_json(level: LevelData, bpm: float, lights: Sequence[LightEvent])
     }
 
 
+def _rgb(color: RGB) -> dict:
+    return dict(zip("rgb", color))
+
+
+def _apply_colors(info: dict, environment: str, colors: Palette) -> None:
+    """Add the colour override to Info: a colour scheme, plus _customData for older game versions."""
+    fields = (  # scheme key, _customData key, colour
+        ("saberAColor", "_colorLeft", colors.left),
+        ("saberBColor", "_colorRight", colors.right),
+        ("environmentColor0", "_envColorLeft", colors.env_left),
+        ("environmentColor1", "_envColorRight", colors.env_right),
+        ("obstaclesColor", "_obstacleColor", colors.wall),
+        ("environmentColor0Boost", "_envColorLeftBoost", colors.boost_left),
+        ("environmentColor1Boost", "_envColorRightBoost", colors.boost_right),
+    )
+    info["_environmentNames"] = [environment]
+    scheme = {"colorSchemeId": f"BSM-{colors.id}"}
+    scheme.update({key: {**_rgb(c), "a": 1} for key, _, c in fields})
+    info["_colorSchemes"] = [{"useOverride": True, "colorScheme": scheme}]
+    for beatmap in info["_difficultyBeatmapSets"][0]["_difficultyBeatmaps"]:
+        beatmap["_beatmapColorSchemeIdx"] = 0
+        beatmap["_environmentNameIdx"] = 0
+        beatmap["_customData"] = {key: _rgb(c) for _, key, c in fields}
+
+
 def write_map_multi(folder: Path, *, title: str, artist: str, bpm: float, levels: Sequence[LevelData],
                     lights: Sequence[LightEvent] = (), environment: str = "DefaultEnvironment",
                     audio_src: Path, overwrite: bool = False,
                     cover_src: Path | None = None,
-                    ffmpeg_path: Path | None = None) -> Path:
+                    ffmpeg_path: Path | None = None,
+                    colors: Palette | None = None) -> Path:
     """Write one v3 difficulty file per level (ascending rank order in Info).
 
     Layer objects are placed on the beat grid from their `time_s` and `bpm`; their own
-    `beat` fields are ignored.
+    `beat` fields are ignored. `colors` None keeps the game's own colours.
     """
     folder = Path(folder)
     if not levels:
@@ -217,6 +244,8 @@ def write_map_multi(folder: Path, *, title: str, artist: str, bpm: float, levels
             } for lv in ordered],
         }],
     }
+    if colors is not None:
+        _apply_colors(info, environment, colors)
     diffs = {f"{lv.rank}Standard.dat": _difficulty_json(lv, bpm, lights) for lv in ordered}
 
     tmp = folder.with_name(folder.name + ".tmp-writing")

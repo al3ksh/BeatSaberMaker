@@ -256,6 +256,23 @@ export function SegmentedControl<T extends string>({
 export interface SelectOption {
   value: string;
   label: string;
+  /** CSS colours shown as small dots before the label. */
+  swatches?: string[];
+}
+
+function Swatches({ colors }: { colors: string[] }) {
+  return (
+    <span aria-hidden="true" className="inline-flex shrink-0 gap-1">
+      {colors.map((color, idx) => (
+        <span
+          key={idx}
+          data-testid="swatch"
+          className="h-3 w-3 rounded-full border border-zinc-500/70"
+          style={{ backgroundColor: color }}
+        />
+      ))}
+    </span>
+  );
 }
 
 export function Select({
@@ -309,7 +326,10 @@ export function Select({
           open ? "border-blue-500/80 ring-2 ring-blue-500/20" : "border-zinc-800 hover:border-zinc-700",
         )}
       >
-        <span className="truncate">{selected?.label ?? value}</span>
+        <span className="flex min-w-0 items-center gap-2">
+          {selected?.swatches && <Swatches colors={selected.swatches} />}
+          <span className="truncate">{selected?.label ?? value}</span>
+        </span>
         <ChevronDown
           className={cn(
             "h-4 w-4 text-zinc-400 shrink-0 transition-transform duration-150",
@@ -346,7 +366,10 @@ export function Select({
                         : "text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100",
                     )}
                   >
-                    <span className="truncate">{opt.label}</span>
+                    <span className="flex min-w-0 items-center gap-2">
+                      {opt.swatches && <Swatches colors={opt.swatches} />}
+                      <span className="truncate">{opt.label}</span>
+                    </span>
                     {isSelected && <Check className="h-3.5 w-3.5 text-blue-400 shrink-0" />}
                   </button>
                 </li>

@@ -21,6 +21,7 @@ from bsmaker.formats.layer_tokens import SUPPORTED_ENVIRONMENTS
 from bsmaker.formats.model import Arc, Bomb, Chain, Layers, Note, Obstacle
 from bsmaker.formats.writer import LevelData, write_map_multi
 from bsmaker.layers_generate import LayerModels, generate_decor, generate_lights
+from bsmaker.looks import parse_colors, resolve_look, song_key
 from bsmaker.models.ornaments.sample import OrnamentReport, sample_ornaments
 from bsmaker.models.pattern.sample import LoadedPattern, SampleReport, sample_notes
 from bsmaker.models.timing.decode import LoadedTiming, TimingCurve, predict_events
@@ -28,6 +29,7 @@ from bsmaker.phrase import plan_rhythm
 from bsmaker.playability.checker import Report, check, exact_events
 from bsmaker.playability.config import PlayabilityConfig
 from bsmaker.playability.layers import check_layers
+from bsmaker.shows import add_shows
 
 MIN_AUDIO_S = 30.0
 MIN_EVENTS = 20
@@ -104,6 +106,7 @@ class GenerateResult:
     environment: str = "DefaultEnvironment"
     decor_report: dict | None = None
     lights_report: dict | None = None
+    colors: str = "default"
 
 
 @dataclass
@@ -162,11 +165,16 @@ def parse_levels(levels: Sequence[str] | str) -> tuple[str, ...]:
 
 
 def parse_environment(name: str) -> str:
-    """Resolve a case-insensitive short environment name (without 'Environment') to Info name."""
+    """Resolve a case-insensitive short environment name (without 'Environment') to Info name.
+
+    'auto' stays 'auto'.
+    """
+    if name.strip().lower() == "auto":
+        return "auto"
     env = _ENV_BY_SHORT.get(name.strip().lower())
     if env is None:
         short_names = ", ".join(e.removesuffix("Environment") for e in SUPPORTED_ENVIRONMENTS)
-        raise ValueError(f"unknown environment {name!r}; expected one of {short_names}")
+        raise ValueError(f"unknown environment {name!r}; expected one of auto, {short_names}")
     return env
 
 
@@ -220,15 +228,20 @@ def base_half_jump_beats(bpm: float, njs: float) -> float:
     return hjd
 
 
+def reaction_time(nps: float) -> float:
+    """Human-median seconds from a note's spawn to its hit, for this density."""
+    i = int(np.clip(np.searchsorted(REACTION_NPS_EDGES, nps, side="right") - 1,
+                    0, len(REACTION_S_BY_BIN) - 1))
+    return REACTION_S_BY_BIN[i]
+
+
 def reaction_offset(nps: float, njs: float, bpm: float) -> float:
     """Start-beat offset giving the human-median reaction time for this density.
 
     An offset in beats means a different time at every BPM, and the detected BPM is often half
     the real one, so the offset is solved from a reaction time in seconds instead.
     """
-    i = int(np.clip(np.searchsorted(REACTION_NPS_EDGES, nps, side="right") - 1,
-                    0, len(REACTION_S_BY_BIN) - 1))
-    wanted = REACTION_S_BY_BIN[i] / (60.0 / bpm)
+    wanted = reaction_time(nps) / (60.0 / bpm)
     base = base_half_jump_beats(bpm, njs)
     return round(max(wanted, MIN_HALF_JUMP_BEATS) - base, 3)
 
@@ -382,6 +395,7 @@ def generate_map(
     lights: int = 0,
     flow: int = 0,
     environment: str = "DefaultEnvironment",
+    colors: str = "default",
     layer_models: LayerModels | None = None,
     layer_stats: dict | None = None,
     lights_rules: bool = False,
@@ -399,10 +413,11 @@ def generate_map(
         raise ValueError(f"lights must be 0-3, got {lights}")
     if flow not in (0, 1, 2, 3):
         raise ValueError(f"flow must be 0-3, got {flow}")
-    if environment not in SUPPORTED_ENVIRONMENTS:
+    if environment != "auto" and environment not in SUPPORTED_ENVIRONMENTS:
         raise ValueError(
-            f"unsupported environment {environment!r}; expected one of {', '.join(SUPPORTED_ENVIRONMENTS)}"
+            f"unsupported environment {environment!r}; expected one of auto, {', '.join(SUPPORTED_ENVIRONMENTS)}"
         )
+    colors = parse_colors(colors)
 
     if levels is not None:
         ranks = parse_levels(levels)
@@ -431,6 +446,8 @@ def generate_map(
         raise GenerateError(f"audio is shorter than {MIN_AUDIO_S:g} s")
     if float(np.abs(audio).max()) < SILENCE_PEAK:
         raise GenerateError("audio is silent")
+    key = song_key(audio_path) if "auto" in (environment, colors) else ""
+    environment, palette = resolve_look(key, environment, colors)
     base_grid: Grid = detect_grid(audio)
     warp = None
     if not base_grid.steady:
@@ -513,6 +530,15 @@ def generate_map(
             decor_level, layer_stats, seed, device, arcs=lv.arcs, chains=lv.chains,
             is_cancelled=is_cancelled,
         )
+        shown = add_shows(
+            lv.notes, mel, base_grid.bpm, lv.grid.offset_s, duration_s, decor_level, seed,
+            reaction_time(lv.target_nps), arcs=lv.arcs, chains=lv.chains,
+            obstacles=lv.obstacles, bombs=lv.bombs,
+        )
+        lv.arcs, lv.obstacles, lv.bombs = shown.arcs, shown.obstacles, shown.bombs
+        kinds = [show.kind for show in shown.shows]
+        lv.decor_report = {**lv.decor_report, **{f"shows_{k}": kinds.count(k)
+                                                 for k in ("arcs", "walls", "bombs")}}
         tracker.emit("layers", 80 + int(round(6 * (i + 1) / len(built))))
     decor_rep = _merge_decor_reports([lv.decor_report for lv in built])
 
@@ -585,7 +611,7 @@ def generate_map(
             folder, title=name, artist=clean_artist, bpm=base_grid.bpm,
             levels=level_data, lights=light_events, environment=environment,
             audio_src=audio_path, overwrite=overwrite,
-            cover_src=cover_src, ffmpeg_path=ffmpeg_path,
+            cover_src=cover_src, ffmpeg_path=ffmpeg_path, colors=palette,
         )
     except FileExistsError:
         raise
@@ -619,4 +645,5 @@ def generate_map(
         environment=environment,
         decor_report=decor_rep,
         lights_report=lights_rep,
+        colors=palette.id if palette is not None else "default",
     )
