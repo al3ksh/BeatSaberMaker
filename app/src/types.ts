@@ -228,6 +228,15 @@ export interface ViewerMapPackage {
   difficulties: ViewerDifficultyRaw[];
 }
 
+/** Notes over time, for the density chart of a map. */
+export interface MapDensity {
+  durationS: number;
+  /** Counts per equal slice of the song, 120 slices, one list per hand. */
+  levels: Array<{ rank: string; nNotes: number; left: number[]; right: number[] }>;
+  /** The map's own saber colours (#rrggbb), or null for the game's default red and blue. */
+  colors: { left: string; right: string } | null;
+}
+
 export interface BsmApi {
   getStartupState(): Promise<StartupState>;
   installEnginePack(): Promise<void>;
@@ -256,6 +265,9 @@ export interface BsmApi {
   checkForUpdates(): Promise<void>;
   installUpdate(): Promise<void>;
   readMapForViewer(folder: string): Promise<ViewerMapPackage>;
+  readMapDensity(folder: string): Promise<MapDensity>;
+  /** Opens the map in ArcViewer in the user's browser. */
+  openInArcViewer(folder: string): Promise<void>;
   onQueueChanged(cb: (items: QueueItem[]) => void): () => void;
   onQueueProgress(cb: (ev: QueueProgressEvent) => void): () => void;
   onLibraryChanged(cb: (entries: LibraryEntry[]) => void): () => void;
