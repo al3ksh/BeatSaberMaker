@@ -147,7 +147,7 @@ export function NotesLayer({
   );
   const tmpColor = useMemo(() => new THREE.Color(), []);
 
-  useFrame(({ camera }) => {
+  useFrame(() => {
     const bodyMesh = bodyMeshRef.current;
     const arrowMesh = arrowMeshRef.current;
     const dotMesh = dotMeshRef.current;
@@ -341,7 +341,6 @@ export function NotesLayer({
 
     if (imageMeshRef.current) imageMeshRef.current.count = bodyCount;
     imageMat.uniforms.uMirrorHalf.value = mirror;
-    imageMat.uniforms.uViewProjection.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
 
     arrowMesh.count = arrowCount;
     arrowMesh.instanceMatrix.needsUpdate = true;

@@ -97,7 +97,9 @@ export function ViewerScene({
     <Canvas
       dpr={[1, 2]}
       camera={{ position: initialCam.position, fov: initialCam.fov, near: 0.1, far: 200 }}
-      gl={{ antialias: true, powerPreference: "high-performance", preserveDrawingBuffer: true }}
+      gl={{ antialias: true, powerPreference: "high-performance" }}
+      // no tone mapping, the same as inside the composer
+      flat
       className="h-full w-full block bg-[#03040a]"
     >
       <color attach="background" args={["#03040a"]} />
@@ -173,18 +175,17 @@ export function ViewerScene({
         getTimeS={getTimeS}
       />
 
-      {qualityMode === "high" && (
-        <EffectComposer multisampling={4}>
-          <Bloom
-            mipmapBlur
-            luminanceThreshold={0.85}
-            luminanceSmoothing={0.3}
-            intensity={0.7}
-            radius={0.62}
-          />
-          <Vignette eskil={false} offset={0.3} darkness={0.55} />
-        </EffectComposer>
-      )}
+      {/* switched off instead of removed: a removed composer never frees its buffers */}
+      <EffectComposer multisampling={4} enabled={qualityMode === "high"}>
+        <Bloom
+          mipmapBlur
+          luminanceThreshold={0.85}
+          luminanceSmoothing={0.3}
+          intensity={0.7}
+          radius={0.62}
+        />
+        <Vignette eskil={false} offset={0.3} darkness={0.55} />
+      </EffectComposer>
 
       {children}
     </Canvas>

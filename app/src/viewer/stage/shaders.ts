@@ -1,7 +1,11 @@
 import * as THREE from "three";
+import { LANE_WIDTH } from "../geometry";
 
 /** Height of the mirror floor. */
 export const MIRROR_Y = 0;
+/** Half width of the narrow track and the near end of the platform on it. */
+export const TRACK_HALF = LANE_WIDTH * 2 + 0.18;
+export const PLATFORM_NEAR = 2.6;
 /** Where the mirror floor starts and ends along the track. */
 export const MIRROR_NEAR = 3;
 export const MIRROR_FAR = -90;
@@ -15,17 +19,22 @@ export const GAP_FAR = -4.6;
  */
 const MIRROR_GLSL = /* glsl */ `
   uniform float uMirrorHalf;
-  uniform mat4 uViewProjection;
+  uniform mat4 projectionMatrix; // three fills it in for both stages, always of this frame
 
   /** Strength of the reflection of a point under the floor; sets the depth. */
   float mirrored(vec3 world) {
     float drop = cameraPosition.y - world.y;
     if (cameraPosition.y <= ${MIRROR_Y.toFixed(3)} || world.y > ${MIRROR_Y.toFixed(3)}) discard;
     vec3 hit = mix(cameraPosition, world, (cameraPosition.y - ${MIRROR_Y.toFixed(3)}) / drop);
-    if (abs(hit.x) > uMirrorHalf || hit.z > ${MIRROR_NEAR.toFixed(1)} || hit.z < ${MIRROR_FAR.toFixed(1)}) discard;
-    if (uMirrorHalf < 2.0 && hit.z < ${GAP_NEAR.toFixed(1)} && hit.z > ${GAP_FAR.toFixed(1)}) discard;
-    vec4 clip = uViewProjection * vec4(hit, 1.0);
-    gl_FragDepth = clip.z / clip.w * 0.5 + 0.5 - 0.00002;
+    bool narrow = uMirrorHalf < 2.0;
+    float side = narrow ? ${TRACK_HALF.toFixed(3)} : uMirrorHalf;
+    float front = narrow ? ${PLATFORM_NEAR.toFixed(1)} : ${MIRROR_NEAR.toFixed(1)};
+    if (abs(hit.x) > side || hit.z > front || hit.z < ${MIRROR_FAR.toFixed(1)}) discard;
+    if (narrow && hit.z < ${GAP_NEAR.toFixed(1)} && hit.z > ${GAP_FAR.toFixed(1)}) discard;
+    // pulled a little to the eye, by the same share of the distance near and far, to win over the floor
+    vec4 clip = projectionMatrix * viewMatrix * vec4(mix(hit, cameraPosition, 0.001), 1.0);
+    if (clip.w <= 0.0 || clip.z < -clip.w) discard;
+    gl_FragDepth = clip.z / clip.w * 0.5 + 0.5;
     vec3 look = normalize(cameraPosition - hit);
     float glance = pow(1.0 - clamp(look.y, 0.0, 1.0), 3.0);
     // the image fades the further the thing stands above the floor
@@ -116,6 +125,7 @@ export function createSolidMaterial(air: AirUniforms, surface = false): THREE.Sh
         ` : ""}
         col = mix(col, haze, 1.0 - exp(-dist * dist * 0.00062 - dist * 0.006));
         gl_FragColor = vec4(col, 1.0);
+        #include <colorspace_fragment>
       }
     `,
     toneMapped: false,
@@ -129,17 +139,15 @@ const TUBE_VERTEX = /* glsl */ `
   attribute float aRadius;
   uniform float uPixel;  // size of a pixel one metre away
   uniform float uFlip;
-  varying vec2 vAt;      // along the tube from its middle, and across it
-  varying float vHalf;
-  varying float vRadius;
-  varying float vThin;
-  varying float vGlow;
-  varying float vDist;
+  varying vec3 vAt;      // past the first end, past the second end, across the tube
+  varying vec3 vView;
+  varying float vTube;
   varying vec4 vLight;
   varying vec3 vWorld;
 
   void main() {
     vLight = aLight;
+    vTube = aRadius;
     vec3 s = aStart;
     vec3 e = aEnd;
     if (uFlip > 0.5) { s.y = -s.y; e.y = -e.y; }
@@ -147,59 +155,63 @@ const TUBE_VERTEX = /* glsl */ `
     vec3 b = (viewMatrix * vec4(e, 1.0)).xyz;
     // the part behind the eye is cut off
     float near = -0.15;
-    if (a.z > near && b.z > near || aLight.w <= 0.004) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
-    if (a.z > near) a = mix(a, b, (a.z - near) / (a.z - b.z));
-    if (b.z > near) b = mix(b, a, (b.z - near) / (b.z - a.z));
+    bool cutA = a.z > near;
+    bool cutB = b.z > near;
+    if (cutA && cutB || aLight.w <= 0.004) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
+    if (cutA) a = mix(a, b, (a.z - near) / (a.z - b.z));
+    if (cutB) b = mix(b, a, (b.z - near) / (b.z - a.z));
 
     vec3 along = b - a;
     float len = max(length(along), 1e-4);
     along /= len;
     bool atEnd = position.x > 0.0;
     vec3 p = atEnd ? b : a;
-    float dist = length(p);
-    vec3 across = cross(along, p / dist);
-    float turn = length(across);
-    across = turn > 1e-3 ? across / turn : vec3(1.0, 0.0, 0.0);
+    // the same for both ends, so the strip never twists
+    vec3 across = cross(along, a);
+    if (length(across) < 1e-3) across = cross(along, abs(along.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0));
+    across = normalize(across);
 
-    // a far tube is drawn at least a pixel wide and dimmer instead of flickering
-    float least = uPixel * dist * 0.75;
-    vRadius = max(aRadius, least);
-    vThin = clamp(aRadius / vRadius, 0.35, 1.0);
-    vGlow = 0.1 + aRadius * 9.0 + dist * 0.006;
-    float reach = vRadius + vGlow;
-    vHalf = len * 0.5;
-    vAt = vec2((atEnd ? 1.0 : -1.0) * (vHalf + reach), position.y * reach);
+    float dist = length(p);
+    float reach = max(aRadius, uPixel * dist * 0.75) + 0.1 + aRadius * 9.0 + dist * 0.006;
+    float run = atEnd ? len + reach : -reach;
+    // an end made by the cut gets no rounded cap
+    vAt = vec3(cutA ? -1e4 : -run, cutB ? -1e4 : run - len, position.y * reach);
     p += along * (atEnd ? reach : -reach) + across * position.y * reach;
-    vDist = dist;
-    vec4 world = inverse(viewMatrix) * vec4(p, 1.0);
-    vWorld = world.xyz;
+    vView = p;
+    // the view matrix only turns and moves, so its transpose turns back
+    vWorld = cameraPosition + p * mat3(viewMatrix);
     gl_Position = projectionMatrix * vec4(p, 1.0);
   }
 `;
 
 const tubeFragment = (mirror: boolean) => /* glsl */ `
   ${mirror ? MIRROR_GLSL : ""}
-  varying vec2 vAt;
-  varying float vHalf;
-  varying float vRadius;
-  varying float vThin;
-  varying float vGlow;
-  varying float vDist;
+  uniform float uPixel;
+  varying vec3 vAt;
+  varying vec3 vView;
+  varying float vTube;
   varying vec4 vLight;
   varying vec3 vWorld;
 
   void main() {
-    float d = length(vec2(max(abs(vAt.x) - vHalf, 0.0), vAt.y));
-    float core = 1.0 - smoothstep(vRadius * 0.7, vRadius * 1.1, d);
-    float g = clamp(1.0 - (d - vRadius * 0.5) / vGlow, 0.0, 1.0);
+    ${mirror ? "float image = mirrored(vWorld); // first: most of the image is off the floor" : ""}
+    float dist = length(vView);
+    // a far tube is drawn at least a pixel wide and dimmer instead of flickering
+    float radius = max(vTube, uPixel * dist * 0.75);
+    float thin = clamp(vTube / radius, 0.35, 1.0);
+    float halo = 0.1 + vTube * 9.0 + dist * 0.006;
+    float d = length(vec2(max(max(vAt.x, vAt.y), 0.0), vAt.z));
+    float core = 1.0 - smoothstep(radius * 0.7, radius * 1.1, d);
+    float g = clamp(1.0 - (d - radius * 0.5) / halo, 0.0, 1.0);
     float glow = g * g * g * (0.35 + 0.65 * g);
     float power = vLight.w;
     // hot in the middle, coloured around it
     vec3 hot = mix(vLight.rgb, vec3(1.0), 0.62 * min(power, 1.0));
-    vec3 col = hot * core * vThin * (0.55 + 1.35 * power) + vLight.rgb * glow * 0.3 * power;
-    col *= 1.0 - smoothstep(24.0, 100.0, vDist) * 0.66;
-    ${mirror ? "col *= mirrored(vWorld);" : ""}
+    vec3 col = hot * core * thin * (0.55 + 1.35 * power) + vLight.rgb * glow * 0.3 * power;
+    col *= 1.0 - smoothstep(24.0, 100.0, dist) * 0.66;
+    ${mirror ? "col *= image;" : ""}
     gl_FragColor = vec4(col, 1.0);
+    #include <colorspace_fragment>
   }
 `;
 
@@ -209,7 +221,6 @@ export function createTubeMaterial(mirror: boolean): THREE.ShaderMaterial {
       uPixel: { value: 0.0015 },
       uFlip: { value: mirror ? 1 : 0 },
       uMirrorHalf: { value: 1.4 },
-      uViewProjection: { value: new THREE.Matrix4() },
     },
     vertexShader: TUBE_VERTEX,
     fragmentShader: tubeFragment(mirror),
@@ -226,7 +237,6 @@ export function createMirroredNoteMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
       uMirrorHalf: { value: 1.34 },
-      uViewProjection: { value: new THREE.Matrix4() },
     },
     vertexShader: /* glsl */ `
       varying vec3 vWorld;
@@ -252,6 +262,7 @@ export function createMirroredNoteMaterial(): THREE.ShaderMaterial {
         float low = exp(vWorld.y * 0.75);
         float shade = 0.4 + 0.6 * abs(normalize(vNormalW).z);
         gl_FragColor = vec4(vTint * shade * low * far * mirrored(vWorld) * 1.5, 1.0);
+        #include <colorspace_fragment>
       }
     `,
     transparent: true,
@@ -303,7 +314,11 @@ export function createSkyMaterial(air: AirUniforms): THREE.ShaderMaterial {
         vec3 d = normalize(vDir);
         float up = d.y;
         float ahead = clamp(-d.z, 0.0, 1.0);
-        float drift = 0.82 + 0.36 * noise(vec2(atan(d.x, -d.z) * 3.2 + uTime * 0.03, up * 5.0 - uTime * 0.02));
+        float turn = atan(d.x, -d.z);
+        vec2 at = vec2(turn * 3.2 + uTime * 0.03, up * 5.0 - uTime * 0.02);
+        // behind the player the angle jumps a whole turn: both sides are blended into the same there
+        float back = 0.5 * smoothstep(2.2, 3.14159, abs(turn));
+        float drift = 0.82 + 0.36 * mix(noise(at), noise(at - vec2(sign(turn) * 6.28318 * 3.2, 0.0)), back);
         vec3 col = air(d) * drift;
 
         if (uStars > 0.5 && up > 0.0) {
@@ -326,6 +341,7 @@ export function createSkyMaterial(air: AirUniforms): THREE.ShaderMaterial {
         // the finest grain hides the steps of dark gradients
         col += (hash(vec3(gl_FragCoord.xy, 1.0)) - 0.5) * 0.0022;
         gl_FragColor = vec4(max(col, 0.0), 1.0);
+        #include <colorspace_fragment>
       }
     `,
     side: THREE.BackSide,

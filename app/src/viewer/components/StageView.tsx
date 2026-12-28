@@ -11,20 +11,23 @@ import {
   GAP_FAR,
   GAP_NEAR,
   MIRROR_FAR,
+  MIRROR_NEAR,
+  PLATFORM_NEAR,
+  TRACK_HALF,
   createAir,
   createSkyMaterial,
   createSolidMaterial,
   createTubeMaterial,
 } from "../stage/shaders";
-import { type Beam, type Stage } from "../stage/stages";
+import { type Beam, type Stage, type Tube } from "../stage/stages";
 import { PlayerAvatar } from "./PlayerAvatar";
 
-const TRACK_HALF = LANE_WIDTH * 2 + 0.18;
 const PLAYER_HEAD_POS = new THREE.Vector3(0, 1.62, PLAYER_MARKER_Z);
 const UP = new THREE.Vector3(0, 0, 1);
 
 /** All lights of the stage as one mesh of camera-facing strips. */
-function createTubeGeometry(count: number): THREE.InstancedBufferGeometry {
+function createTubeGeometry(tubes: readonly Tube[]): THREE.InstancedBufferGeometry {
+  const count = tubes.length;
   const g = new THREE.InstancedBufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
   g.setIndex([0, 1, 2, 0, 2, 3]);
@@ -32,25 +35,36 @@ function createTubeGeometry(count: number): THREE.InstancedBufferGeometry {
     const attr = new THREE.InstancedBufferAttribute(new Float32Array(count * size), size);
     attr.setUsage(THREE.DynamicDrawUsage);
     g.setAttribute(name, attr);
+    return attr;
   };
-  add("aStart", 3);
-  add("aEnd", 3);
+  // where a still tube is and how thick any is never change, so they are written once
+  const start = add("aStart", 3);
+  const end = add("aEnd", 3);
   add("aLight", 4);
-  add("aRadius", 1);
+  const radius = add("aRadius", 1);
+  tubes.forEach((tube, i) => {
+    start.setXYZ(i, ...tube.a);
+    end.setXYZ(i, ...tube.b);
+    radius.setX(i, tube.r);
+  });
   g.instanceCount = count;
   return g;
 }
 
+const dir = new THREE.Vector3();
+const side = new THREE.Vector3();
+const depth = new THREE.Vector3();
+
 /** Stretches a unit box between two points. */
 function beamMatrix(beam: Beam, ends: ArrayLike<number>, out: THREE.Matrix4): void {
-  const dir = new THREE.Vector3(ends[3] - ends[0], ends[4] - ends[1], ends[5] - ends[2]);
+  dir.set(ends[3] - ends[0], ends[4] - ends[1], ends[5] - ends[2]);
   const len = dir.length();
   dir.divideScalar(len || 1);
   // the box keeps its depth along the track
-  const side = new THREE.Vector3().crossVectors(UP, dir);
+  side.crossVectors(UP, dir);
   if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
   side.normalize();
-  const depth = new THREE.Vector3().crossVectors(side, dir);
+  depth.crossVectors(side, dir);
   out.makeBasis(side.multiplyScalar(beam.w), dir.multiplyScalar(len + beam.w * 0.8), depth.multiplyScalar(beam.d));
   out.setPosition((ends[0] + ends[3]) / 2, (ends[1] + ends[4]) / 2, (ends[2] + ends[5]) / 2);
 }
@@ -60,15 +74,15 @@ function Floor({ stage, solid }: { stage: Stage; solid: THREE.Material }) {
   const far = MIRROR_FAR - GAP_FAR;
   if (wide) {
     return (
-      <mesh position={[0, -0.05, (MIRROR_FAR + 3) / 2]} material={solid}>
-        <boxGeometry args={[stage.mirror * 2, 0.1, 3 - MIRROR_FAR]} />
+      <mesh position={[0, -0.05, (MIRROR_FAR + MIRROR_NEAR) / 2]} material={solid}>
+        <boxGeometry args={[stage.mirror * 2, 0.1, MIRROR_NEAR - MIRROR_FAR]} />
       </mesh>
     );
   }
   return (
     <group>
-      <mesh position={[0, -0.09, (GAP_NEAR + 2.6) / 2]} material={solid}>
-        <boxGeometry args={[TRACK_HALF * 2, 0.18, 2.6 - GAP_NEAR]} />
+      <mesh position={[0, -0.09, (GAP_NEAR + PLATFORM_NEAR) / 2]} material={solid}>
+        <boxGeometry args={[TRACK_HALF * 2, 0.18, PLATFORM_NEAR - GAP_NEAR]} />
       </mesh>
       <mesh position={[0, -0.1, GAP_FAR + far / 2]} material={solid}>
         <boxGeometry args={[TRACK_HALF * 2, 0.2, -far]} />
@@ -113,7 +127,7 @@ export function StageView({ stage, lightEvents, colors, hands, cameraPreset, get
       image: createTubeMaterial(true),
     };
   }, []);
-  const tubeGeo = useMemo(() => createTubeGeometry(stage.tubes.length), [stage]);
+  const tubeGeo = useMemo(() => createTubeGeometry(stage.tubes), [stage]);
   const box = useMemo(() => new THREE.BoxGeometry(1, 1, 1), []);
   const skyGeo = useMemo(() => new THREE.SphereGeometry(1, 48, 24), []);
 
@@ -162,12 +176,12 @@ export function StageView({ stage, lightEvents, colors, hands, cameraPreset, get
     const start = tubeGeo.getAttribute("aStart") as THREE.InstancedBufferAttribute;
     const end = tubeGeo.getAttribute("aEnd") as THREE.InstancedBufferAttribute;
     const light = tubeGeo.getAttribute("aLight") as THREE.InstancedBufferAttribute;
-    const radius = tubeGeo.getAttribute("aRadius") as THREE.InstancedBufferAttribute;
     const seen = new Map<number, ReturnType<typeof channelAt>>();
 
     const open = gpu.air.uOpen.value;
     open.set(Math.abs(camera.position.x) > 3.4 ? Math.sign(camera.position.x) : 0, camera.position.y > 6 ? 1 : 0);
 
+    let moved = false;
     stage.tubes.forEach((tube, i) => {
       let power: number;
       let [r, g, b] = [1, 1, 1];
@@ -183,15 +197,18 @@ export function StageView({ stage, lightEvents, colors, hands, cameraPreset, get
         }
         [r, g, b, power] = [state.r, state.g, state.b, state.intensity];
       }
-      placeEnds(tube.a, tube.b, tube.move, lights, power, scratch.ends);
       const { ends } = scratch;
+      placeEnds(tube.a, tube.b, tube.move, lights, power, ends);
       if (Math.max(ends[0] * open.x, ends[3] * open.x) > 1.7 || (open.y && Math.max(ends[1], ends[4]) > 3)) power = 0;
-      start.array.set(scratch.ends.subarray(0, 3), i * 3);
-      end.array.set(scratch.ends.subarray(3, 6), i * 3);
+      if (tube.move) {
+        moved = true;
+        start.setXYZ(i, ends[0], ends[1], ends[2]);
+        end.setXYZ(i, ends[3], ends[4], ends[5]);
+      }
       light.setXYZW(i, r, g, b, Math.min(2, power * tube.gain));
-      radius.setX(i, tube.r);
     });
-    start.needsUpdate = end.needsUpdate = light.needsUpdate = radius.needsUpdate = true;
+    if (moved) start.needsUpdate = end.needsUpdate = true;
+    light.needsUpdate = true;
 
     const beams = beamsRef.current;
     if (beams) {
@@ -201,8 +218,8 @@ export function StageView({ stage, lightEvents, colors, hands, cameraPreset, get
         placeEnds(beam.a, beam.b, beam.move, lights, 1, scratch.ends);
         beamMatrix(beam, scratch.ends, scratch.m);
         beams.setMatrixAt(i, scratch.m);
+        beams.instanceMatrix.needsUpdate = true;
       });
-      beams.instanceMatrix.needsUpdate = true;
       scratch.still.add(beams);
     }
 
@@ -226,7 +243,6 @@ export function StageView({ stage, lightEvents, colors, hands, cameraPreset, get
     const pixel = (2 * Math.tan((fov * Math.PI) / 360)) / Math.max(1, size.height);
     gpu.tubes.uniforms.uPixel.value = pixel;
     gpu.image.uniforms.uPixel.value = pixel;
-    gpu.image.uniforms.uViewProjection.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     gpu.sky.uniforms.uTime.value = t;
 
     const avatar = avatarRef.current;

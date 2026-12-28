@@ -119,6 +119,7 @@ const WALL_FRAGMENT_SHADER = /* glsl */ `
 
     float fogFade = 1.0 - smoothstep(20.0, 68.0, vDist) * 0.9;
     gl_FragColor = vec4(col, alpha * vFade * fogFade);
+    #include <colorspace_fragment>
   }
 `;
 
