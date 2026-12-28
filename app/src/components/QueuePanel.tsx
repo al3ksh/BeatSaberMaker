@@ -389,7 +389,7 @@ export function QueuePanel({
               </button>
             </>
           )}
-          {wait && <small>{Q.startsLater}</small>}
+          {wait && <small>{active || place > 0 ? Q.startsLater : Q.startsReady}</small>}
           {!wait && (
             <button type="button" className="btn pri" onClick={() => onRetry(item.id)}>
               <RotateCcw />
