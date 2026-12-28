@@ -3,18 +3,25 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
   Camera,
+  ChevronLeft,
+  ChevronRight,
   Crosshair,
   Disc3,
+  EyeOff,
   FolderOpen,
+  Keyboard,
+  Maximize,
   Pause,
   Play,
+  Repeat,
   Sparkles,
   Volume2,
   VolumeX,
+  X,
 } from "lucide-react";
 import { EN, RANK_LABELS_EN } from "../../i18n/en";
 import type { MapColors, ViewerMapPackage } from "../../types";
-import { Button, SegmentedControl, cn } from "../../components/ui/primitives";
+import { cn } from "../../components/ui/primitives";
 import {
   PLAYBACK_RATES,
   ViewerAudioPlayer,
@@ -35,6 +42,9 @@ import {
   formatSeekOverlayText,
   type SeekOverlayState,
 } from "../seekOverlay";
+import { densityBins, stepBeatTime, withLoopEdge, type LoopRange } from "../playback";
+import { VIEWER_TEXT } from "../strings";
+import { Control, PANEL, VIEWER_FONT } from "./controls";
 import { buildTempoMap, computeJumpMetrics, secondsToBeat } from "../timing";
 import type { JumpMetrics, ParsedDifficultyData } from "../types";
 import {
@@ -88,23 +98,6 @@ function computeFallbackDuration(data: ParsedDifficultyData): number {
   return maxT + 3;
 }
 
-function rankAccentTextClass(rank: string): string {
-  switch (rank) {
-    case "Easy":
-      return "text-emerald-300";
-    case "Normal":
-      return "text-sky-300";
-    case "Hard":
-      return "text-amber-300";
-    case "Expert":
-      return "text-rose-300";
-    case "ExpertPlus":
-      return "text-purple-300";
-    default:
-      return "text-zinc-200";
-  }
-}
-
 class SceneErrorBoundary extends React.Component<
   { children: React.ReactNode },
   { error: boolean }
@@ -139,6 +132,10 @@ export function MapViewer({ folder, onClose, onSwitchFolder }: MapViewerProps) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedDiffKey, setSelectedDiffKey] = useState<string>("");
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>("player");
+  const [cameraReset, setCameraReset] = useState(0);
+  const [loop, setLoop] = useState<LoopRange | null>(null);
+  const [hudHidden, setHudHidden] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [qualityMode, setQualityMode] = useState<ViewerQualityMode>(initialPrefs.qualityMode);
 
   const [isPlaying, setIsPlaying] = useState(false);
@@ -156,6 +153,9 @@ export function MapViewer({ folder, onClose, onSwitchFolder }: MapViewerProps) {
   const [seekOverlay, setSeekOverlay] = useState<SeekOverlayState | null>(null);
   const [playFlash, setPlayFlash] = useState<PlayFlashState | null>(null);
 
+  const rootRef = useRef<HTMLDivElement>(null);
+  const loopRef = useRef<LoopRange | null>(null);
+  loopRef.current = loop;
   const playerRef = useRef<ViewerAudioPlayer | null>(null);
   const seekTimerRef = useRef<number | null>(null);
   const playFlashTimerRef = useRef<number | null>(null);
@@ -189,6 +189,11 @@ export function MapViewer({ folder, onClose, onSwitchFolder }: MapViewerProps) {
     return parsedDiffs.find((d) => d.key === selectedDiffKey) ?? parsedDiffs[0];
   }, [parsedDiffs, selectedDiffKey]);
 
+  const density = useMemo(
+    () => densityBins(activeDiff?.data.notes ?? [], duration, 240),
+    [activeDiff, duration],
+  );
+
   useEffect(() => {
     const player = playerRef.current;
     if (!player) return;
@@ -203,6 +208,7 @@ export function MapViewer({ folder, onClose, onSwitchFolder }: MapViewerProps) {
     setLoadError(null);
     setIsPlaying(false);
     setHudTime(0);
+    setLoop(null);
 
     window.bsm
       .readMapForViewer(folder)
@@ -268,6 +274,10 @@ export function MapViewer({ folder, onClose, onSwitchFolder }: MapViewerProps) {
     const tick = (now: number) => {
       const player = playerRef.current;
       if (player) {
+        const range = loopRef.current;
+        if (range && player.isPlaying && player.getCurrentTime() >= range.end) {
+          void player.seek(range.start);
+        }
         player.tickHitsounds();
         if (now - lastUiUpdate >= 45) {
           lastUiUpdate = now;
@@ -392,31 +402,98 @@ export function MapViewer({ folder, onClose, onSwitchFolder }: MapViewerProps) {
     });
   }, []);
 
+  const stepBeat = useCallback(
+    (direction: -1 | 1) => {
+      const player = playerRef.current;
+      if (!player || !activeDiff) return;
+      void seekTo(stepBeatTime(player.getCurrentTime(), activeDiff.data.tempo, direction));
+    },
+    [activeDiff, seekTo],
+  );
+
+  const stepRate = useCallback(
+    (direction: -1 | 1) => {
+      const next = PLAYBACK_RATES[PLAYBACK_RATES.indexOf(playbackRate) + direction];
+      if (next !== undefined) changeRate(next);
+    },
+    [playbackRate, changeRate],
+  );
+
+  const setLoopEdge = useCallback((edge: "start" | "end") => {
+    const player = playerRef.current;
+    if (!player) return;
+    setLoop((prev) => withLoopEdge(prev, edge, player.getCurrentTime(), player.duration));
+  }, []);
+
+  const toggleLoop = useCallback(() => {
+    const player = playerRef.current;
+    if (!player || !activeDiff) return;
+    const start = player.getCurrentTime();
+    let end = start;
+    for (let i = 0; i < 4; i += 1) end = stepBeatTime(end, activeDiff.data.tempo, 1);
+    setLoop((prev) => (prev ? null : { start, end: Math.min(end, player.duration) }));
+  }, [activeDiff]);
+
+  const toggleFullscreen = useCallback(() => {
+    if (document.fullscreenElement) void document.exitFullscreen?.();
+    else void rootRef.current?.requestFullscreen?.();
+  }, []);
+
+  const pickCamera = useCallback((preset: CameraPreset) => {
+    setCameraPreset(preset);
+    setCameraReset((n) => n + 1);
+  }, []);
+
   useEffect(() => {
     function onKeyDown(ev: KeyboardEvent) {
       const tag = (ev.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" && (ev.target as HTMLInputElement).type !== "range") return;
       if (tag === "TEXTAREA" || tag === "SELECT") return;
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
 
-      if (ev.code === "Escape") {
-        ev.preventDefault();
-        onClose();
-      } else if (ev.code === "Space") {
-        ev.preventDefault();
-        if (!ev.repeat) {
-          void togglePlay(true);
-        }
-      } else if (ev.code === "ArrowLeft") {
-        ev.preventDefault();
-        stepSeekWithOverlay(-1);
-      } else if (ev.code === "ArrowRight") {
-        ev.preventDefault();
-        stepSeekWithOverlay(1);
-      }
+      const actions: Record<string, () => void> = {
+        Escape: () => {
+          if (helpOpen) setHelpOpen(false);
+          else if (document.fullscreenElement) void document.exitFullscreen?.();
+          else onClose();
+        },
+        Space: () => {
+          if (!ev.repeat) void togglePlay(true);
+        },
+        ArrowLeft: () => stepSeekWithOverlay(-1),
+        ArrowRight: () => stepSeekWithOverlay(1),
+        ArrowUp: () => stepRate(1),
+        ArrowDown: () => stepRate(-1),
+        Comma: () => stepBeat(-1),
+        Period: () => stepBeat(1),
+        BracketLeft: () => setLoopEdge("start"),
+        BracketRight: () => setLoopEdge("end"),
+        KeyL: toggleLoop,
+        KeyH: () => setHudHidden((v) => !v),
+        KeyF: toggleFullscreen,
+        KeyV: () => pickCamera("player"),
+        Slash: () => setHelpOpen((v) => !v),
+        F1: () => setHelpOpen((v) => !v),
+      };
+      const action = actions[ev.code];
+      if (!action) return;
+      ev.preventDefault();
+      action();
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose, togglePlay, stepSeekWithOverlay]);
+  }, [
+    helpOpen,
+    onClose,
+    togglePlay,
+    stepSeekWithOverlay,
+    stepRate,
+    stepBeat,
+    setLoopEdge,
+    toggleLoop,
+    toggleFullscreen,
+    pickCamera,
+  ]);
 
   async function handlePickFolder() {
     const picked = await window.bsm.pickFolder(EN.viewer.openMapFolder);
@@ -430,108 +507,95 @@ export function MapViewer({ folder, onClose, onSwitchFolder }: MapViewerProps) {
 
   return (
     <div
+      ref={rootRef}
       data-testid="map-viewer"
-      className="fixed inset-0 z-50 bg-zinc-950 text-zinc-100 flex flex-col select-none"
+      style={VIEWER_FONT}
+      className="fixed inset-0 z-50 flex select-none flex-col bg-[#1c1a22] text-[#f3f1f7]"
     >
       {/* Top Bar */}
-      <header className="shrink-0 border-b border-zinc-800/80 bg-zinc-950/95 px-4 py-2 flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex items-center gap-3 min-w-0">
-          <Button variant="secondary" size="sm" onClick={onClose}>
+      <header
+        className={cn(
+          "flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-[#3d3a47] px-4 py-2",
+          hudHidden && "hidden",
+        )}
+      >
+        <div className="flex min-w-0 items-center gap-3">
+          <Control onClick={onClose}>
             <ArrowLeft className="h-3.5 w-3.5" />
             {EN.viewer.back}
-          </Button>
+          </Control>
 
           {pkg?.coverDataUrl ? (
             <img
               src={pkg.coverDataUrl}
               alt={pkg.title}
-              className="h-8 w-8 rounded-lg object-cover border border-zinc-800 shrink-0"
+              className="h-8 w-8 shrink-0 rounded border border-[#3d3a47] object-cover"
             />
           ) : (
-            <div className="h-8 w-8 rounded-lg bg-zinc-900 border border-zinc-800 flex items-center justify-center shrink-0">
-              <Disc3 className="h-4 w-4 text-zinc-500" />
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded border border-[#3d3a47] bg-[#25232c]">
+              <Disc3 className="h-4 w-4 text-[#aca7b9]" />
             </div>
           )}
 
           <div className="min-w-0">
-            <div className="text-sm font-semibold text-zinc-100 truncate">
-              {pkg?.title ?? EN.viewer.title}
-            </div>
-            <div className="text-[11px] text-zinc-400 truncate flex items-center gap-2">
+            <div className="truncate text-sm font-semibold">{pkg?.title ?? EN.viewer.title}</div>
+            <div className="flex items-center gap-2 truncate text-[11px] text-[#aca7b9]">
               <span>{pkg?.artist ?? ""}</span>
-              {pkg && (
-                <span className="font-mono text-zinc-500">{Math.round(pkg.bpm)} BPM</span>
-              )}
+              {pkg && <span>{Math.round(pkg.bpm)} BPM</span>}
             </div>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {parsedDiffs.length > 0 && (
-            <div className="flex items-center gap-1 bg-zinc-900/90 border border-zinc-800 rounded-xl p-1">
+            <div className="flex items-center gap-1">
               {parsedDiffs.map((d) => {
-                const active = d.key === activeDiff?.key;
                 const label =
                   d.characteristic !== "Standard"
                     ? `${d.characteristic} ${RANK_LABELS_EN[d.rank] ?? d.rank}`
                     : (RANK_LABELS_EN[d.rank] ?? d.rank);
                 return (
-                  <button
+                  <Control
                     key={d.key}
-                    type="button"
+                    active={d.key === activeDiff?.key}
                     onClick={() => setSelectedDiffKey(d.key)}
-                    className={cn(
-                      "px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer",
-                      active
-                        ? "bg-blue-600 text-white shadow-sm"
-                        : "text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800",
-                    )}
                   >
                     {label}
-                  </button>
+                  </Control>
                 );
               })}
             </div>
           )}
 
-          <SegmentedControl
-            size="sm"
-            value={cameraPreset}
-            onChange={setCameraPreset}
-            options={[
-              {
-                value: "player",
-                label: EN.viewer.cameras.player,
-                icon: <Camera className="h-3 w-3" />,
-              },
-              { value: "side", label: EN.viewer.cameras.side },
-              { value: "top", label: EN.viewer.cameras.top },
-            ]}
-          />
+          <div className="flex items-center gap-1 border-l border-[#3d3a47] pl-2">
+            {(["player", "side", "top"] as const).map((preset) => (
+              <Control
+                key={preset}
+                active={cameraPreset === preset}
+                onClick={() => pickCamera(preset)}
+              >
+                {preset === "player" && <Camera className="h-3 w-3" />}
+                {EN.viewer.cameras[preset]}
+              </Control>
+            ))}
+          </div>
 
-          <button
-            type="button"
+          <Control
             data-testid="viewer-quality-toggle"
+            active={qualityMode === "high"}
             onClick={toggleQualityMode}
-            title={`${EN.viewer.qualityLabel}: ${qualityMode === "high" ? EN.viewer.qualityHigh : EN.viewer.qualityFast}`}
-            className={cn(
-              "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer",
-              qualityMode === "high"
-                ? "bg-indigo-500/15 border-indigo-400/35 text-indigo-200 hover:bg-indigo-500/25"
-                : "bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200",
-            )}
           >
             <Sparkles className="h-3.5 w-3.5" />
             <span>
               {EN.viewer.qualityLabel}:{" "}
               {qualityMode === "high" ? EN.viewer.qualityHigh : EN.viewer.qualityFast}
             </span>
-          </button>
+          </Control>
 
-          <Button variant="secondary" size="sm" onClick={handlePickFolder}>
+          <Control onClick={handlePickFolder}>
             <FolderOpen className="h-3.5 w-3.5" />
             {EN.viewer.openMapFolder}
-          </Button>
+          </Control>
         </div>
       </header>
 
@@ -539,16 +603,16 @@ export function MapViewer({ folder, onClose, onSwitchFolder }: MapViewerProps) {
       <div className="relative flex-1 min-h-0 overflow-hidden bg-[#03040a]">
         {loading ? (
           <div className="h-full w-full flex flex-col items-center justify-center gap-3 text-sm text-zinc-400">
-            <Disc3 className="h-8 w-8 text-blue-400 animate-spin" />
+            <Disc3 className="h-8 w-8 text-[#3f9ce2] animate-spin" />
             <span>{EN.viewer.loadingMap}</span>
           </div>
         ) : loadError ? (
           <div className="h-full w-full flex flex-col items-center justify-center gap-3 text-sm text-red-300 px-6 text-center">
             <p>{loadError}</p>
-            <Button variant="secondary" onClick={handlePickFolder}>
+            <Control onClick={handlePickFolder}>
               <FolderOpen className="h-4 w-4" />
               {EN.viewer.openMapFolder}
-            </Button>
+            </Control>
           </div>
         ) : !activeDiff ? (
           <div className="h-full w-full flex items-center justify-center text-sm text-zinc-400">
@@ -563,79 +627,101 @@ export function MapViewer({ folder, onClose, onSwitchFolder }: MapViewerProps) {
                 njs={activeDiff.jump.njs}
                 halfJumpDurationSec={activeDiff.jump.halfJumpDurationSec}
                 cameraPreset={cameraPreset}
+                cameraReset={cameraReset}
                 qualityMode={qualityMode}
                 getTimeS={getTimeS}
               />
             </SceneErrorBoundary>
 
             {/* Top-left HUD: time, beat, local NPS */}
-            <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2 rounded-xl bg-zinc-950/70 border border-zinc-800/75 backdrop-blur-md px-2.5 py-1.5 text-[11px]">
-              <div data-testid="viewer-time" className="font-mono font-semibold text-zinc-100 tabular-nums">
+            <div
+              className={cn(
+                PANEL,
+                "pointer-events-none absolute left-3 top-3 flex items-center gap-3 px-2.5 py-1.5 text-xs tabular-nums",
+                hudHidden && "hidden",
+              )}
+            >
+              <div data-testid="viewer-time" className="font-semibold">
                 {formatTimeSec(hudTime, true)} / {formatTimeSec(duration, false)}
               </div>
-              <span className="text-zinc-600">·</span>
-              <div data-testid="viewer-beat" className="font-mono text-blue-300 tabular-nums">
+              <div data-testid="viewer-beat" className="text-[#aca7b9]">
                 {EN.viewer.stats.beat} {currentBeat.toFixed(1)}
               </div>
-              <span className="text-zinc-600">·</span>
-              <div data-testid="viewer-nps" className="font-mono text-rose-300 tabular-nums">
+              <div data-testid="viewer-nps" className="text-[#aca7b9]">
                 {localNps} {EN.viewer.stats.nps}
               </div>
             </div>
 
-            {/* Top-right HUD: compact grouped stats strip */}
-            <div className="pointer-events-none absolute top-3 right-3 flex flex-wrap items-center gap-2 rounded-xl bg-zinc-950/70 border border-zinc-800/75 backdrop-blur-md px-2.5 py-1.5 text-[11px] font-mono tabular-nums text-zinc-300">
-              <span className={cn("font-sans font-semibold", rankAccentTextClass(activeDiff.rank))}>
+            {/* Top-right HUD: map numbers */}
+            <div
+              className={cn(
+                PANEL,
+                "pointer-events-none absolute right-3 top-3 flex flex-wrap items-center gap-3 px-2.5 py-1.5 text-xs tabular-nums text-[#aca7b9]",
+                hudHidden && "hidden",
+              )}
+            >
+              <span className="font-semibold text-[#f3f1f7]">
                 {RANK_LABELS_EN[activeDiff.rank] ?? activeDiff.rank}
               </span>
-              <span className="text-zinc-500">
+              <span>
                 NJS {activeDiff.jump.njs.toFixed(1)} · HJD {activeDiff.jump.hjdBeats.toFixed(2)}b
               </span>
-              <span className="text-zinc-700">|</span>
-              <span className="text-zinc-100">
+              <span>
                 {EN.viewer.stats.notes}: {activeDiff.data.notes.length}
               </span>
-              {activeDiff.data.arcs.length > 0 && (
-                <>
-                  <span className="text-zinc-700">·</span>
-                  <span className="text-blue-300/90">
-                    {EN.viewer.stats.arcs}: {activeDiff.data.arcs.length}
-                  </span>
-                </>
-              )}
-              {activeDiff.data.chains.length > 0 && (
-                <>
-                  <span className="text-zinc-700">·</span>
-                  <span className="text-sky-300/90">
-                    {EN.viewer.stats.chains}: {activeDiff.data.chains.length}
-                  </span>
-                </>
-              )}
-              {activeDiff.data.obstacles.length > 0 && (
-                <>
-                  <span className="text-zinc-700">·</span>
-                  <span className="text-rose-300/90">
-                    {EN.viewer.stats.walls}: {activeDiff.data.obstacles.length}
-                  </span>
-                </>
-              )}
-              {activeDiff.data.bombs.length > 0 && (
-                <>
-                  <span className="text-zinc-700">·</span>
-                  <span className="text-amber-300/90">
-                    {EN.viewer.stats.bombs}: {activeDiff.data.bombs.length}
-                  </span>
-                </>
-              )}
-              {activeDiff.data.lightEvents.length > 0 && (
-                <>
-                  <span className="text-zinc-700">·</span>
-                  <span className="text-purple-300/90">
-                    {EN.viewer.stats.lights}: {activeDiff.data.lightEvents.length}
-                  </span>
-                </>
+              {(
+                [
+                  ["arcs", activeDiff.data.arcs.length],
+                  ["chains", activeDiff.data.chains.length],
+                  ["walls", activeDiff.data.obstacles.length],
+                  ["bombs", activeDiff.data.bombs.length],
+                  ["lights", activeDiff.data.lightEvents.length],
+                ] as const
+              ).map(
+                ([key, count]) =>
+                  count > 0 && (
+                    <span key={key}>
+                      {EN.viewer.stats[key]}: {count}
+                    </span>
+                  ),
               )}
             </div>
+
+            {hudHidden && (
+              <div
+                className={cn(
+                  PANEL,
+                  "pointer-events-none absolute bottom-3 right-3 px-2 py-1 text-[11px] text-[#aca7b9] opacity-70",
+                )}
+              >
+                {VIEWER_TEXT.hudHidden}
+              </div>
+            )}
+
+            {helpOpen && (
+              <div
+                data-testid="viewer-help-panel"
+                className={cn(PANEL, "absolute bottom-3 right-3 z-10 w-72 p-3 text-xs")}
+              >
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="font-semibold">{VIEWER_TEXT.help}</span>
+                  <button
+                    type="button"
+                    aria-label="Close help"
+                    className="cursor-pointer text-[#aca7b9] hover:text-[#f3f1f7]"
+                    onClick={() => setHelpOpen(false)}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                {VIEWER_TEXT.keys.map(([key, what]) => (
+                  <div key={key} className="flex justify-between gap-3 py-0.5">
+                    <span className="whitespace-pre text-[#f3f1f7]">{key}</span>
+                    <span className="text-right text-[#aca7b9]">{what}</span>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {/* YouTube-style ±5s Seek Ripple Overlay */}
             {seekOverlay && (
@@ -651,7 +737,7 @@ export function MapViewer({ folder, onClose, onSwitchFolder }: MapViewerProps) {
                   initial={{ opacity: 0.96, scale: 0.92 }}
                   animate={{ opacity: 0, scale: 1.05 }}
                   transition={{ duration: SEEK_OVERLAY_DURATION_MS / 1000, ease: "easeOut" }}
-                  className="relative h-full w-full rounded-full bg-black/55 border border-white/15 backdrop-blur-md flex items-center justify-center shadow-2xl"
+                  className="relative h-full w-full rounded-full bg-black/55 border border-white/15 flex items-center justify-center"
                 >
                   <motion.div
                     initial={{ opacity: 0.5, scale: 0.72 }}
@@ -681,7 +767,7 @@ export function MapViewer({ folder, onClose, onSwitchFolder }: MapViewerProps) {
                     initial={{ opacity: 0.95, scale: 0.85 }}
                     animate={{ opacity: 0, scale: 1.3 }}
                     transition={{ duration: 0.45, ease: "easeOut" }}
-                    className="h-16 w-16 rounded-full bg-black/60 border border-white/20 backdrop-blur-md flex items-center justify-center shadow-2xl text-white"
+                    className="h-16 w-16 rounded-full bg-black/60 border border-white/20 flex items-center justify-center text-white"
                   >
                     {playFlash.icon === "play" ? (
                       <Play className="h-7 w-7 fill-white translate-x-0.5" />
@@ -695,7 +781,7 @@ export function MapViewer({ folder, onClose, onSwitchFolder }: MapViewerProps) {
 
             {/* Notices (no audio / variable BPM) */}
             {(!audioDecoded || activeDiff.data.hasBpmChanges) && (
-              <div className="pointer-events-none absolute bottom-3 left-3 flex flex-col gap-1 text-[11px] text-amber-300/90 bg-zinc-950/75 border border-amber-500/30 rounded-lg px-2.5 py-1">
+              <div className="pointer-events-none absolute bottom-3 left-3 flex flex-col gap-1 rounded border border-[#3d3a47] bg-[#1c1a22] px-2.5 py-1 text-[11px] text-[#e2b145]">
                 {!audioDecoded && <span>{EN.viewer.noAudioNotice}</span>}
                 {activeDiff.data.hasBpmChanges && <span>{EN.viewer.bpmChangesNotice}</span>}
               </div>
@@ -705,125 +791,183 @@ export function MapViewer({ folder, onClose, onSwitchFolder }: MapViewerProps) {
       </div>
 
       {/* Bottom Transport Controls */}
-      <footer className="shrink-0 border-t border-zinc-800/80 bg-zinc-950/95 px-4 py-2 flex flex-wrap items-center gap-3">
-        <Button
-          variant="primary"
-          size="sm"
-          onClick={() => void togglePlay(false)}
-          aria-label={isPlaying ? EN.viewer.pause : EN.viewer.play}
-          disabled={loading || Boolean(loadError)}
-          className="min-w-20"
-        >
-          {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-          {isPlaying ? EN.viewer.pause : EN.viewer.play}
-        </Button>
-
-        {/* Custom Progress Bar with filled gradient, thumb, and hover tooltip */}
+      <footer
+        className={cn(
+          "flex shrink-0 flex-col gap-2 border-t border-[#3d3a47] px-4 py-2",
+          hudHidden && "hidden",
+        )}
+      >
         <TimelineScrubber
           currentTime={hudTime}
           duration={duration}
           disabled={loading || Boolean(loadError)}
+          density={density}
+          loop={loop}
           onSeek={(sec) => void seekTo(sec)}
         />
 
-        {/* Speed Selector */}
-        <div className="flex items-center gap-0.5 bg-zinc-900 border border-zinc-800 rounded-lg p-0.5">
-          {PLAYBACK_RATES.map((r) => (
-            <button
-              key={r}
-              type="button"
-              onClick={() => changeRate(r)}
-              className={cn(
-                "px-2 py-1 rounded-md text-[11px] font-mono transition-colors cursor-pointer",
-                playbackRate === r
-                  ? "bg-blue-600 text-white font-semibold"
-                  : "text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800",
-              )}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="flex items-center gap-1">
+            <Control
+              primary
+              onClick={() => void togglePlay(false)}
+              aria-label={isPlaying ? EN.viewer.pause : EN.viewer.play}
+              disabled={loading || Boolean(loadError)}
+              className="min-w-20"
             >
-              {r}x
+              {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+              {isPlaying ? EN.viewer.pause : EN.viewer.play}
+            </Control>
+            <Control
+              data-testid="viewer-step-back"
+              title={`${VIEWER_TEXT.stepBack} (,)`}
+              aria-label={VIEWER_TEXT.stepBack}
+              onClick={() => stepBeat(-1)}
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+            </Control>
+            <Control
+              data-testid="viewer-step-forward"
+              title={`${VIEWER_TEXT.stepForward} (.)`}
+              aria-label={VIEWER_TEXT.stepForward}
+              onClick={() => stepBeat(1)}
+            >
+              <ChevronRight className="h-3.5 w-3.5" />
+            </Control>
+          </div>
+
+          <div className="flex items-center gap-0.5">
+            {PLAYBACK_RATES.map((r) => (
+              <Control
+                key={r}
+                active={playbackRate === r}
+                onClick={() => changeRate(r)}
+                className="px-1.5 text-[11px] tabular-nums"
+              >
+                {r}x
+              </Control>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-1">
+            <Control
+              data-testid="viewer-loop-start"
+              title={`${VIEWER_TEXT.loopStart} ([)`}
+              onClick={() => setLoopEdge("start")}
+            >
+              [
+            </Control>
+            <Control
+              data-testid="viewer-loop-toggle"
+              title={loop ? VIEWER_TEXT.loopClear : "Loop 4 beats (L)"}
+              aria-pressed={Boolean(loop)}
+              active={Boolean(loop)}
+              onClick={toggleLoop}
+            >
+              <Repeat className="h-3.5 w-3.5" />
+            </Control>
+            <Control
+              data-testid="viewer-loop-end"
+              title={`${VIEWER_TEXT.loopEnd} (])`}
+              onClick={() => setLoopEdge("end")}
+            >
+              ]
+            </Control>
+          </div>
+
+          {/* Music Volume */}
+          <div className="ml-auto flex shrink-0 items-center gap-1.5" title={EN.viewer.volumeLabel}>
+            <button
+              type="button"
+              onClick={toggleMute}
+              aria-label={EN.viewer.volumeLabel}
+              className="shrink-0 cursor-pointer p-1 text-[#aca7b9] hover:text-[#f3f1f7]"
+            >
+              {muted || musicVolumePercent === 0 ? (
+                <VolumeX className="h-4 w-4" />
+              ) : (
+                <Volume2 className="h-4 w-4" />
+              )}
             </button>
-          ))}
-        </div>
+            <input
+              data-testid="viewer-volume-slider"
+              type="range"
+              aria-label={EN.viewer.volumeLabel}
+              min={0}
+              max={100}
+              step={1}
+              value={muted ? 0 : musicVolumePercent}
+              onInput={(e) => changeVolume(Number((e.target as HTMLInputElement).value))}
+              onChange={(e) => changeVolume(Number(e.target.value))}
+              className="w-20 cursor-pointer accent-[#3f9ce2]"
+            />
+            <span
+              data-testid="viewer-volume-percent"
+              className="w-9 shrink-0 text-right text-[11px] tabular-nums text-[#aca7b9]"
+            >
+              {muted ? 0 : musicVolumePercent}%
+            </span>
+          </div>
 
-        {/* Music Volume */}
-        <div className="flex items-center gap-1.5 w-36 shrink-0" title={EN.viewer.volumeLabel}>
-          <button
-            type="button"
-            onClick={toggleMute}
-            aria-label={EN.viewer.volumeLabel}
-            className="p-1 text-zinc-400 hover:text-zinc-100 cursor-pointer shrink-0"
-          >
-            {muted || musicVolumePercent === 0 ? (
-              <VolumeX className="h-4 w-4 text-zinc-500" />
-            ) : (
-              <Volume2 className="h-4 w-4" />
-            )}
-          </button>
-          <input
-            data-testid="viewer-volume-slider"
-            type="range"
-            aria-label={EN.viewer.volumeLabel}
-            min={0}
-            max={100}
-            step={1}
-            value={muted ? 0 : musicVolumePercent}
-            onInput={(e) => changeVolume(Number((e.target as HTMLInputElement).value))}
-            onChange={(e) => changeVolume(Number(e.target.value))}
-            className="w-20 accent-blue-500 cursor-pointer"
-          />
-          <span
-            data-testid="viewer-volume-percent"
-            className={cn(
-              "w-9 text-right font-mono text-[11px] tabular-nums shrink-0",
-              muted || musicVolumePercent === 0 ? "text-zinc-500" : "text-zinc-300",
-            )}
-          >
-            {muted ? 0 : musicVolumePercent}%
-          </span>
-        </div>
+          {/* Hitsound Toggle + Separate Volume Slider */}
+          <div className="flex shrink-0 items-center gap-1.5" title={EN.viewer.hitsoundLabel}>
+            <Control
+              data-testid="viewer-hitsound-toggle"
+              active={hitsoundEnabled}
+              onClick={toggleHitsound}
+              aria-pressed={hitsoundEnabled}
+              aria-label={EN.viewer.hitsoundLabel}
+            >
+              <Crosshair className="h-3 w-3" />
+              <span>Hit</span>
+            </Control>
+            <input
+              data-testid="viewer-hitsound-volume"
+              type="range"
+              aria-label={EN.viewer.hitsoundVolumeLabel}
+              min={0}
+              max={100}
+              step={1}
+              value={hitsoundEnabled ? hitsoundVolumePercent : 0}
+              onInput={(e) => changeHitsoundVolume(Number((e.target as HTMLInputElement).value))}
+              onChange={(e) => changeHitsoundVolume(Number(e.target.value))}
+              className="w-20 cursor-pointer accent-[#3f9ce2]"
+            />
+            <span
+              data-testid="viewer-hitsound-percent"
+              className="w-9 shrink-0 text-right text-[11px] tabular-nums text-[#aca7b9]"
+            >
+              {hitsoundEnabled ? hitsoundVolumePercent : 0}%
+            </span>
+          </div>
 
-        {/* Hitsound Toggle + Separate Volume Slider */}
-        <div
-          className="flex items-center gap-1.5 pl-2 border-l border-zinc-800/80 w-44 shrink-0"
-          title={EN.viewer.hitsoundLabel}
-        >
-          <button
-            type="button"
-            data-testid="viewer-hitsound-toggle"
-            onClick={toggleHitsound}
-            aria-pressed={hitsoundEnabled}
-            aria-label={EN.viewer.hitsoundLabel}
-            className={cn(
-              "inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer shrink-0",
-              hitsoundEnabled
-                ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/25"
-                : "bg-zinc-900 border-zinc-800 text-zinc-500 hover:text-zinc-300",
-            )}
-          >
-            <Crosshair className="h-3 w-3" />
-            <span>Hit</span>
-          </button>
-          <input
-            data-testid="viewer-hitsound-volume"
-            type="range"
-            aria-label={EN.viewer.hitsoundVolumeLabel}
-            min={0}
-            max={100}
-            step={1}
-            value={hitsoundEnabled ? hitsoundVolumePercent : 0}
-            onInput={(e) => changeHitsoundVolume(Number((e.target as HTMLInputElement).value))}
-            onChange={(e) => changeHitsoundVolume(Number(e.target.value))}
-            className="w-20 accent-emerald-500 cursor-pointer"
-          />
-          <span
-            data-testid="viewer-hitsound-percent"
-            className={cn(
-              "w-9 text-right font-mono text-[11px] tabular-nums shrink-0",
-              !hitsoundEnabled || hitsoundVolumePercent === 0 ? "text-zinc-500" : "text-emerald-300/90",
-            )}
-          >
-            {hitsoundEnabled ? hitsoundVolumePercent : 0}%
-          </span>
+          <div className="flex items-center gap-1">
+            <Control
+              data-testid="viewer-hide-hud"
+              title={`${VIEWER_TEXT.hideHud} (H)`}
+              aria-label={VIEWER_TEXT.hideHud}
+              onClick={() => setHudHidden(true)}
+            >
+              <EyeOff className="h-3.5 w-3.5" />
+            </Control>
+            <Control
+              data-testid="viewer-fullscreen"
+              title={`${VIEWER_TEXT.fullscreen} (F)`}
+              aria-label={VIEWER_TEXT.fullscreen}
+              onClick={toggleFullscreen}
+            >
+              <Maximize className="h-3.5 w-3.5" />
+            </Control>
+            <Control
+              data-testid="viewer-help"
+              title={`${VIEWER_TEXT.help} (?)`}
+              aria-label={VIEWER_TEXT.help}
+              active={helpOpen}
+              onClick={() => setHelpOpen((v) => !v)}
+            >
+              <Keyboard className="h-3.5 w-3.5" />
+            </Control>
+          </div>
         </div>
       </footer>
     </div>

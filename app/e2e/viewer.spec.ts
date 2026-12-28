@@ -208,6 +208,38 @@ test.describe("3D Map Viewer E2E", () => {
       const timeText = await page.getByTestId("viewer-time").innerText();
       expect(timeText).not.toMatch(/^0:05\.0/);
 
+      // Step by beat, difficulty switch keeps the time
+      await seek.fill("2");
+      await seek.fill("5");
+      await expect(page.getByTestId("viewer-time")).toContainText("0:05.0");
+      await page.keyboard.press(".");
+      await expect(page.getByTestId("viewer-beat")).toContainText("Beat 11.0");
+      await page.keyboard.press(",");
+      await expect(page.getByTestId("viewer-beat")).toContainText("Beat 10.0");
+      await page.getByRole("button", { name: "Hard", exact: true }).click();
+      await expect(page.getByText(/Notes:\s*3\b/)).toBeVisible();
+      await expect(page.getByTestId("viewer-beat")).toContainText("Beat 10.0");
+
+      // Loop part of the song: playback stays inside it
+      await page.getByTestId("viewer-loop-toggle").click();
+      await expect(page.getByTestId("viewer-loop-range")).toBeVisible();
+      await page.keyboard.press("Space");
+      await page.waitForTimeout(2600); // the 4-beat loop is 2 s long
+      expect(await page.getByTestId("viewer-time").innerText()).toMatch(/^0:0[56]\./);
+      await page.keyboard.press("Space");
+      await page.keyboard.press("l");
+      await expect(page.getByTestId("viewer-loop-range")).toBeHidden();
+
+      // Help panel and hidden controls
+      await page.getByTestId("viewer-help").click();
+      await expect(page.getByTestId("viewer-help-panel")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("viewer-help-panel")).toBeHidden();
+      await page.keyboard.press("h");
+      await expect(seek).toBeHidden();
+      await page.keyboard.press("h");
+      await expect(seek).toBeVisible();
+
       // Back button closes viewer
       await page.getByRole("button", { name: "Back", exact: true }).click();
       await expect(page.getByTestId("map-viewer")).toBeHidden();

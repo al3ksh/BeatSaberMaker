@@ -68,14 +68,14 @@ function updateLaserBeamPair(
   if (!active) return;
 
   if (coreMat) {
-    const coreGain = 0.8 + intensity * 1.9;
+    const coreGain = 0.35 + intensity * 0.55;
     coreMat.color.setRGB(ch.r * coreGain, ch.g * coreGain, ch.b * coreGain);
-    coreMat.opacity = Math.min(1, 0.45 + intensity * 0.55);
+    coreMat.opacity = Math.min(0.75, 0.25 + intensity * 0.4);
   }
   if (sheathMat) {
-    const sheathGain = 0.45 + intensity * 0.9;
+    const sheathGain = 0.3 + intensity * 0.5;
     sheathMat.color.setRGB(ch.r * sheathGain, ch.g * sheathGain, ch.b * sheathGain);
-    sheathMat.opacity = Math.min(0.45, intensity * 0.24);
+    sheathMat.opacity = Math.min(0.2, intensity * 0.1);
   }
 }
 
@@ -166,7 +166,7 @@ export function DefaultEnvironmentLights({
         grp.position.z = RING_BASE_Z - i * state.ringSpacing;
         grp.rotation.z = Math.PI / 8 + state.ringRotation + i * 0.075;
       }
-      updateNeonStripMat(ringNeonMaterials[i], state.groups[1], 1.75);
+      updateNeonStripMat(ringNeonMaterials[i], state.groups[1], 0.8);
     }
 
     // et 0: Back lasers
@@ -212,7 +212,7 @@ export function DefaultEnvironmentLights({
 
     // et 4: Center chevron & horizon core bar
     for (let i = 0; i < centerMatRefs.current.length; i += 1) {
-      updateNeonStripMat(centerMatRefs.current[i], state.groups[4], 2.1);
+      updateNeonStripMat(centerMatRefs.current[i], state.groups[4], 1.0);
     }
 
     // Dynamic stage bounce illumination (soft wide wash without blinding floor hotspots)

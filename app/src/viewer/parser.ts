@@ -33,6 +33,14 @@ export function parseDifficultyData(
   const isV2 = "_notes" in raw && !("colorNotes" in raw);
 
   if (isV2) {
+    // v2 keeps tempo changes among the events (type 100)
+    const changes = arr(raw, "_events")
+      .filter((e) => int(e._type) === 100)
+      .map((e) => ({ b: num(e._time), m: num(e._floatValue) }));
+    const tempo =
+      changes.length > 0
+        ? buildTempoMap(baseTempo.baseBpm, baseTempo.songTimeOffset, changes)
+        : baseTempo;
     const notes: ViewerNote[] = [];
     const bombs: ViewerBomb[] = [];
     for (const n of arr(raw, "_notes")) {
@@ -40,7 +48,7 @@ export function parseDifficultyData(
       const t = int(n._type);
       const x = int(n._lineIndex);
       const y = int(n._lineLayer);
-      const timeS = beatToSeconds(beat, baseTempo);
+      const timeS = beatToSeconds(beat, tempo);
       if (t === 3) {
         bombs.push({ beat, timeS, x, y });
       } else if (t === 0 || t === 1) {
@@ -60,8 +68,8 @@ export function parseDifficultyData(
         const beat = num(o._time);
         const durationBeats = Math.max(0.01, num(o._duration, 0.25));
         const typ = int(o._type);
-        const timeS = beatToSeconds(beat, baseTempo);
-        const endTimeS = beatToSeconds(beat + durationBeats, baseTempo);
+        const timeS = beatToSeconds(beat, tempo);
+        const endTimeS = beatToSeconds(beat + durationBeats, tempo);
         return {
           beat,
           timeS,
@@ -82,7 +90,7 @@ export function parseDifficultyData(
         const beat = num(e._time);
         return {
           beat,
-          timeS: beatToSeconds(beat, baseTempo),
+          timeS: beatToSeconds(beat, tempo),
           type: int(e._type),
           value: int(e._value),
           floatValue: "_floatValue" in e ? num(e._floatValue, 1) : 1,
@@ -95,14 +103,14 @@ export function parseDifficultyData(
 
     return {
       schema: "v2",
-      hasBpmChanges: false,
+      hasBpmChanges: changes.length > 0,
       notes,
       bombs,
       obstacles,
       arcs: [],
       chains: [],
       lightEvents,
-      tempo: baseTempo,
+      tempo,
     };
   }
 
@@ -202,7 +210,8 @@ export function parseDifficultyData(
         tx: int(c.tx),
         ty: int(c.ty),
         segments: Math.max(1, int(c.sc, 1)),
-        squish: Math.max(0.05, Math.min(1, num(c.s, 1))),
+        // above 1 the links run past the tail; 0 is not a valid value
+        squish: num(c.s, 1) > 0 ? num(c.s, 1) : 1,
       };
     })
     .sort((a, b) => a.timeS - b.timeS);

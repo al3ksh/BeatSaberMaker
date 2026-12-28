@@ -8,7 +8,7 @@ import {
   generateChainLinks,
 } from "../curves";
 import { querySpanWindow, queryWindow } from "../parser";
-import { objectZAtTime } from "../timing";
+import { MOVE_IN_S, approachZ, jumpProgress, jumpY, turnProgress } from "../motion";
 import type { ViewerArc, ViewerChain } from "../types";
 import {
   computeSpawnFade,
@@ -86,8 +86,8 @@ export function ArcsAndChainsLayer({
   const arcRibbonGeo = useMemo(() => createArcRibbonGeometry(), []);
   const ribbonTex = useMemo(() => createRibbonProfileTexture(), []);
   const arcFlareGeo = useMemo(() => new THREE.PlaneGeometry(0.42, 0.42), []);
-  const chainGeo = useMemo(() => new RoundedBoxGeometry(0.36, 0.11, 0.36, 2, 0.024), []);
-  const chainDotGeo = useMemo(() => new THREE.CircleGeometry(0.036, 16), []);
+  const chainGeo = useMemo(() => new RoundedBoxGeometry(0.44, 0.11, 0.44, 2, 0.024), []);
+  const chainDotGeo = useMemo(() => new THREE.CircleGeometry(0.04, 16), []);
   const chainSparkGeo = useMemo(() => new THREE.PlaneGeometry(0.36, 0.36), []);
   const sparkTex = useMemo(() => createSoftGlowTexture(), []);
 
@@ -134,6 +134,7 @@ export function ArcsAndChainsLayer({
   useFrame((state) => {
     const t = getTimeS();
     const halfJumpDist = Math.max(1, njs * halfJumpDurationSec);
+    const lead = halfJumpDurationSec + MOVE_IN_S;
 
     const arcFlareMesh = arcFlareMeshRef.current;
     {
@@ -146,16 +147,16 @@ export function ArcsAndChainsLayer({
         arcs,
         (a) => a.tailTimeS,
         t + 1e-6,
-        t + halfJumpDurationSec,
+        t + lead,
       );
       let arcCount = 0;
       let flareCount = 0;
 
       for (let aIdx = 0; aIdx < visibleArcs.length && arcCount < MAX_ARCS; aIdx += 1) {
         const arc = visibleArcs[aIdx];
-        if (!isArcVisible(arc.timeS, arc.tailTimeS, t, halfJumpDurationSec)) continue;
+        if (!isArcVisible(arc.timeS, arc.tailTimeS, t, lead)) continue;
 
-        const { p0, p1, p2, p3 } = computeArcControlPoints(arc, t, njs);
+        const { p0, p1, p2, p3 } = computeArcControlPoints(arc, t, njs, halfJumpDurationSec);
         const uStart = findArcVisibleUStart(p0.z, p1.z, p2.z, p3.z);
         if (uStart === null) continue;
 
@@ -236,7 +237,7 @@ export function ArcsAndChainsLayer({
       const visibleLinks = queryWindow(
         chainLinks,
         t - CHAIN_SPARK_DURATION_S,
-        t + halfJumpDurationSec,
+        t + lead,
       );
       const rimMesh = chainRimMeshRef.current;
       let count = 0;
@@ -245,14 +246,15 @@ export function ArcsAndChainsLayer({
 
       for (let i = 0; i < visibleLinks.length; i += 1) {
         const link = visibleLinks[i];
-        if (isHitObjectVisible(link.timeS, t, halfJumpDurationSec)) {
+        if (isHitObjectVisible(link.timeS, t, lead)) {
           if (count >= MAX_CHAIN_LINKS) continue;
-          const wz = objectZAtTime(link.timeS, t, njs);
-          const fade = computeSpawnFade(t, link.timeS, halfJumpDurationSec, 0.18);
-          const scale = 0.05 + 0.95 * fade;
+          const wz = approachZ(link.timeS - t, halfJumpDurationSec, njs);
+          const progress = jumpProgress(link.timeS - t, halfJumpDurationSec);
+          const wy = jumpY(link.worldY, progress);
+          const scale = 0.2 + 0.8 * computeSpawnFade(t, link.timeS, lead, 0.1);
 
-          dummy.position.set(link.worldX, link.worldY, wz);
-          dummy.rotation.set(0, 0, link.rotZ);
+          dummy.position.set(link.worldX, wy, wz);
+          dummy.rotation.set(0, 0, link.rotZ * turnProgress(progress));
           dummy.scale.setScalar(scale);
           dummy.updateMatrix();
           chainMesh.setMatrixAt(count, dummy.matrix);
@@ -265,7 +267,7 @@ export function ArcsAndChainsLayer({
             rimCount += 1;
           }
 
-          dummy.position.set(link.worldX, link.worldY, wz + 0.182 * scale);
+          dummy.position.set(link.worldX, wy, wz + 0.222 * scale);
           dummy.rotation.set(0, 0, 0);
           dummy.scale.setScalar(scale);
           dummy.updateMatrix();

@@ -3,8 +3,14 @@ import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { queryWindow } from "../parser";
-import { objectZAtTime } from "../timing";
-import type { ViewerNote } from "../types";
+import {
+  MOVE_IN_S,
+  approachZ,
+  jumpProgress,
+  jumpY,
+  turnProgress,
+} from "../motion";
+import type { ViewerChain, ViewerNote } from "../types";
 import {
   NOTE_SIZE,
   cutDirectionAngleRad,
@@ -36,20 +42,22 @@ function noteRand(timeS: number, x: number, y: number, k: number): number {
 }
 
 function createArrowGeometry(): THREE.BufferGeometry {
-  // Sleek Beat Saber-style chevron pointing +Y inside the flat front face
+  // Wide flat triangle on the side the saber enters, pointing +Y (the cut direction)
+  const S = NOTE_SIZE;
   const shape = new THREE.Shape();
-  shape.moveTo(0, 0.102);
-  shape.lineTo(0.114, -0.026);
-  shape.lineTo(0.076, -0.064);
-  shape.lineTo(0, 0.02);
-  shape.lineTo(-0.076, -0.064);
-  shape.lineTo(-0.114, -0.026);
+  shape.moveTo(-0.37 * S, -0.38 * S);
+  shape.lineTo(0.37 * S, -0.38 * S);
+  shape.lineTo(0.37 * S, -0.3 * S);
+  shape.lineTo(0, -0.04 * S);
+  shape.lineTo(-0.37 * S, -0.3 * S);
   shape.closePath();
   return new THREE.ShapeGeometry(shape);
 }
 
 export interface NotesLayerProps {
   notes: readonly ViewerNote[];
+  chains: readonly ViewerChain[];
+  startLayers: ReadonlyMap<object, number>;
   hands: readonly [HandColors, HandColors];
   njs: number;
   halfJumpDurationSec: number;
@@ -58,6 +66,8 @@ export interface NotesLayerProps {
 
 export function NotesLayer({
   notes,
+  chains,
+  startLayers,
   hands,
   njs,
   halfJumpDurationSec,
@@ -77,7 +87,7 @@ export function NotesLayer({
     [],
   );
   const arrowGeo = useMemo(() => createArrowGeometry(), []);
-  const dotGeo = useMemo(() => new THREE.CircleGeometry(0.054, 24), []);
+  const dotGeo = useMemo(() => new THREE.CircleGeometry(NOTE_SIZE * 0.13, 24), []);
   const cutHalfGeo = useMemo(
     () =>
       new RoundedBoxGeometry(NOTE_SIZE * 0.5, NOTE_SIZE, NOTE_SIZE, 2, 0.03),
@@ -117,7 +127,10 @@ export function NotesLayer({
   }, []);
   const faceLocal = useMemo(() => new THREE.Matrix4(), []);
   const faceWorld = useMemo(() => new THREE.Matrix4(), []);
-  const arrowDummy = useMemo(() => new THREE.Object3D(), []);
+  const chainHeads = useMemo(
+    () => new Set(chains.map((c) => `${c.beat}:${c.x}:${c.y}:${c.color}`)),
+    [chains],
+  );
   const tmpColor = useMemo(() => new THREE.Color(), []);
 
   useFrame(() => {
@@ -131,7 +144,8 @@ export function NotesLayer({
     if (!bodyMesh || !arrowMesh || !dotMesh) return;
 
     const t = getTimeS();
-    const visible = queryWindow(notes, t - CUT_EFFECT_DURATION_S, t + halfJumpDurationSec);
+    const lead = halfJumpDurationSec + MOVE_IN_S;
+    const visible = queryWindow(notes, t - CUT_EFFECT_DURATION_S, t + lead);
 
     let bodyCount = 0;
     let rimCount = 0;
@@ -154,47 +168,51 @@ export function NotesLayer({
       const glowColor = hand.glow;
       const arrowTint = hand.bright ? ARROW_TINT_DARK : ARROW_TINT_LIGHT;
 
-      if (isHitObjectVisible(note.timeS, t, halfJumpDurationSec)) {
+      if (isHitObjectVisible(note.timeS, t, lead)) {
         if (bodyCount >= MAX_NOTE_INSTANCES) continue;
-        const wz = objectZAtTime(note.timeS, t, njs);
-        const fade = computeSpawnFade(t, note.timeS, halfJumpDurationSec, 0.18);
-        const scale = 0.04 + 0.96 * fade;
+        const timeToHit = note.timeS - t;
+        const progress = jumpProgress(timeToHit, halfJumpDurationSec);
+        const turn = turnProgress(progress);
+        // the shortest way round from upright
+        const target = Math.atan2(Math.sin(rotZ), Math.cos(rotZ));
+        const wobble = Math.sin(Math.PI * turn) * 0.9;
+        const scale = 0.2 + 0.8 * computeSpawnFade(t, note.timeS, lead, 0.1);
+        const head = chainHeads.has(`${note.beat}:${note.x}:${note.y}:${note.color}`);
+        // a chain's head is a shortened block, pushed away from its links
+        const shift = head ? -NOTE_SIZE * 0.14 : 0;
 
-        dummy.position.set(wx, wy, wz);
-        dummy.rotation.set(0, 0, rotZ);
-        dummy.scale.setScalar(scale);
+        dummy.position.set(
+          wx - Math.sin(rotZ) * shift,
+          jumpY(wy, progress, startLayers.get(note) ?? 0) + Math.cos(rotZ) * shift,
+          approachZ(timeToHit, halfJumpDurationSec, njs),
+        );
+        dummy.rotation.set(
+          (noteRand(note.timeS, note.x, note.y, 20) - 0.5) * wobble,
+          (noteRand(note.timeS, note.x, note.y, 21) - 0.5) * wobble,
+          target * turn,
+        );
+        dummy.scale.set(scale, head ? scale * 0.72 : scale, scale);
         dummy.updateMatrix();
 
         bodyMesh.setMatrixAt(bodyCount, dummy.matrix);
         bodyMesh.setColorAt(bodyCount, handColor);
         bodyCount += 1;
 
+        // The arrow or dot sits on the front face and turns with the block
+        faceLocal.makeTranslation(0, 0, faceOffset);
+        faceWorld.multiplyMatrices(dummy.matrix, faceLocal);
+        const faceTarget = isDotDirection(note.direction) ? dotMesh : arrowMesh;
+        const faceIndex = isDotDirection(note.direction) ? dotCount++ : arrowCount++;
+        faceTarget.setMatrixAt(faceIndex, faceWorld);
+        faceTarget.setColorAt(faceIndex, arrowTint);
+
         // Near-black blocks would vanish on the dark stage: draw a light edge around them
         const rimMesh = rimMeshRef.current;
         if (rimMesh && hand.dark) {
-          dummy.scale.setScalar(scale * RIM_SCALE);
+          dummy.scale.multiplyScalar(RIM_SCALE);
           dummy.updateMatrix();
           rimMesh.setMatrixAt(rimCount, dummy.matrix);
           rimCount += 1;
-        }
-
-        const zFront = wz + faceOffset * scale;
-        if (isDotDirection(note.direction)) {
-          arrowDummy.position.set(wx, wy, zFront);
-          arrowDummy.rotation.set(0, 0, 0);
-          arrowDummy.scale.setScalar(scale);
-          arrowDummy.updateMatrix();
-          dotMesh.setMatrixAt(dotCount, arrowDummy.matrix);
-          dotMesh.setColorAt(dotCount, arrowTint);
-          dotCount += 1;
-        } else {
-          arrowDummy.position.set(wx, wy, zFront);
-          arrowDummy.rotation.set(0, 0, rotZ);
-          arrowDummy.scale.setScalar(scale);
-          arrowDummy.updateMatrix();
-          arrowMesh.setMatrixAt(arrowCount, arrowDummy.matrix);
-          arrowMesh.setColorAt(arrowCount, arrowTint);
-          arrowCount += 1;
         }
         continue;
       }

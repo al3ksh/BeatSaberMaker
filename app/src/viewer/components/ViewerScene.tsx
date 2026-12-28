@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef } from "react";
-import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Environment, Lightformer, OrbitControls } from "@react-three/drei";
+import { Canvas, useFrame } from "@react-three/fiber";
+import { Environment, Lightformer } from "@react-three/drei";
 import { Bloom, EffectComposer, Vignette } from "@react-three/postprocessing";
-import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import type { MapColors } from "../../types";
 import type { ParsedDifficultyData } from "../types";
 import { resolveViewerColors } from "../colors";
+import { jumpStartLayers } from "../motion";
 import { CAMERA_PRESETS, type CameraPreset } from "../geometry";
 import type { ViewerQualityMode } from "../viewerPrefs";
+import { FreeCamera } from "./FreeCamera";
 import { TrackEnvironment } from "./TrackEnvironment";
 import { NotesLayer } from "./NotesLayer";
 import { WallsAndBombsLayer } from "./WallsAndBombsLayer";
@@ -38,36 +39,6 @@ function EnvMapIntensityBridge() {
   return null;
 }
 
-function CameraRig({ preset }: { preset: CameraPreset }) {
-  const { camera } = useThree();
-  const controlsRef = useRef<OrbitControlsImpl>(null);
-
-  useEffect(() => {
-    const cfg = CAMERA_PRESETS[preset];
-    camera.position.set(...cfg.position);
-    if ("fov" in camera && typeof camera.fov === "number") {
-      camera.fov = cfg.fov;
-      camera.updateProjectionMatrix();
-    }
-    if (controlsRef.current) {
-      controlsRef.current.target.set(...cfg.target);
-      controlsRef.current.update();
-    } else {
-      camera.lookAt(...cfg.target);
-    }
-  }, [preset, camera]);
-
-  return (
-    <OrbitControls
-      ref={controlsRef}
-      enableDamping
-      dampingFactor={0.12}
-      minDistance={1.5}
-      maxDistance={32}
-    />
-  );
-}
-
 function FpsProbe() {
   const framesRef = useRef(0);
   const lastSampleRef = useRef(performance.now());
@@ -93,6 +64,8 @@ export interface ViewerSceneProps {
   njs: number;
   halfJumpDurationSec: number;
   cameraPreset: CameraPreset;
+  /** Bumped to put the camera back on the preset. */
+  cameraReset: number;
   qualityMode: ViewerQualityMode;
   getTimeS: () => number;
   children?: React.ReactNode;
@@ -104,11 +77,16 @@ export function ViewerScene({
   njs,
   halfJumpDurationSec,
   cameraPreset,
+  cameraReset,
   qualityMode,
   getTimeS,
   children,
 }: ViewerSceneProps) {
   const initialCam = CAMERA_PRESETS[cameraPreset];
+  const startLayers = useMemo(
+    () => jumpStartLayers([...difficulty.notes, ...difficulty.bombs]),
+    [difficulty],
+  );
   const viewerColors = useMemo(() => resolveViewerColors(colors), [colors]);
 
   return (
@@ -123,7 +101,7 @@ export function ViewerScene({
 
       <ambientLight intensity={0.22} />
       <directionalLight position={[3.5, 9, 5]} intensity={1.15} color="#f1f5f9" />
-      <directionalLight position={[-4, 5, -3]} intensity={0.45} color="#93c5fd" />
+      <directionalLight position={[-4, 5, -3]} intensity={0.45} color="#dbe4f0" />
 
       {/* Lightweight baked once-at-mount reflection environment for glossy blocks & floor */}
       <Environment resolution={64} frames={1}>
@@ -138,7 +116,7 @@ export function ViewerScene({
         <Lightformer
           form="rect"
           intensity={0.55}
-          color="#ef4444"
+          color="#cbd5e1"
           position={[-9, 5, -10]}
           rotation={[0, Math.PI / 2, 0]}
           scale={[22, 4, 1]}
@@ -146,7 +124,7 @@ export function ViewerScene({
         <Lightformer
           form="rect"
           intensity={0.55}
-          color="#3b82f6"
+          color="#cbd5e1"
           position={[9, 5, -10]}
           rotation={[0, -Math.PI / 2, 0]}
           scale={[22, 4, 1]}
@@ -155,15 +133,17 @@ export function ViewerScene({
 
       <FpsProbe />
       <EnvMapIntensityBridge />
-      <CameraRig preset={cameraPreset} />
+      <FreeCamera preset={cameraPreset} resetKey={cameraReset} />
       <DefaultEnvironmentLights
         lightEvents={difficulty.lightEvents}
         colors={viewerColors.lights}
         getTimeS={getTimeS}
       />
-      <TrackEnvironment cameraPreset={cameraPreset} />
+      <TrackEnvironment cameraPreset={cameraPreset} hands={viewerColors.hands} />
       <NotesLayer
         notes={difficulty.notes}
+        chains={difficulty.chains}
+        startLayers={startLayers}
         hands={viewerColors.hands}
         njs={njs}
         halfJumpDurationSec={halfJumpDurationSec}
@@ -173,6 +153,7 @@ export function ViewerScene({
         bombs={difficulty.bombs}
         obstacles={difficulty.obstacles}
         obstacleColor={viewerColors.obstacle}
+        startLayers={startLayers}
         njs={njs}
         halfJumpDurationSec={halfJumpDurationSec}
         getTimeS={getTimeS}
@@ -192,8 +173,8 @@ export function ViewerScene({
             mipmapBlur
             luminanceThreshold={1.0}
             luminanceSmoothing={0.28}
-            intensity={0.72}
-            radius={0.62}
+            intensity={0.45}
+            radius={0.5}
           />
           <Vignette eskil={false} offset={0.24} darkness={0.44} />
         </EffectComposer>

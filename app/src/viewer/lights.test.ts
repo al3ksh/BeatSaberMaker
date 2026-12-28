@@ -9,7 +9,8 @@ describe("viewer lights", () => {
       { beat: 2, timeS: 2.0, type: 0, value: 7, floatValue: 1.0 }, // et0 red fade
       { beat: 6, timeS: 6.0, type: 0, value: 0, floatValue: 1.0 }, // et0 off
       { beat: 2, timeS: 2.0, type: 4, value: 10, floatValue: 0.5 }, // et4 white flash
-      { beat: 4, timeS: 4.0, type: 1, value: 4, floatValue: 1.0 }, // et1 blue transition
+      { beat: 3, timeS: 3.5, type: 1, value: 1, floatValue: 0 }, // et1 blue on, dark
+      { beat: 4, timeS: 4.5, type: 1, value: 4, floatValue: 1.0 }, // et1 arrives at full blue
     ];
 
     const timeline = buildLightTimeline(events);
@@ -35,8 +36,8 @@ describe("viewer lights", () => {
     expect(t3.groups[0].intensity).toBeCloseTo(0, 5);
     expect(t3.groups[4].intensity).toBeCloseTo(0.5, 5);
 
-    // At t=4.25 -> et1 transition is halfway from 0 to 1.0
-    const t4 = evaluateLightsAtTime(timeline, 4.25);
+    // At t=4.0 -> halfway between the event and the transition it leads to
+    const t4 = evaluateLightsAtTime(timeline, 4.0);
     expect(t4.groups[1].color).toBe("blue");
     expect(t4.groups[1].intensity).toBeGreaterThan(0.3);
     expect(t4.groups[1].intensity).toBeLessThan(0.8);
@@ -46,6 +47,24 @@ describe("viewer lights", () => {
     expect(t7.groups[0].intensity).toBe(0);
     const tBack = evaluateLightsAtTime(timeline, 1.2);
     expect(tBack.groups[0]).toEqual(t1.groups[0]);
+  });
+
+  it("stops and resets a laser on speed 0", () => {
+    const timeline = buildLightTimeline([
+      { beat: 1, timeS: 1.0, type: 12, value: 4, floatValue: 1 },
+      { beat: 2, timeS: 2.0, type: 12, value: 0, floatValue: 1 },
+    ]);
+    expect(evaluateLightsAtTime(timeline, 1.9).leftLaserPhase).toBeGreaterThan(0);
+    expect(evaluateLightsAtTime(timeline, 3.0).leftLaserPhase).toBe(0);
+  });
+
+  it("does not snap the rings when zoom events come close together", () => {
+    const timeline = buildLightTimeline([
+      { beat: 1, timeS: 1.0, type: 9, value: 1, floatValue: 1 },
+      { beat: 2, timeS: 1.2, type: 9, value: 1, floatValue: 1 },
+    ]);
+    const before = evaluateLightsAtTime(timeline, 1.199).ringSpacing;
+    expect(evaluateLightsAtTime(timeline, 1.201).ringSpacing).toBeCloseTo(before, 1);
   });
 
   it("computes ring spin/zoom and laser angle from events 8, 9, 12, 13", () => {
