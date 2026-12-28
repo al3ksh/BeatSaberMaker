@@ -1,4 +1,5 @@
 import { beatToSeconds, buildTempoMap } from "./timing";
+import { parseWallArt } from "./walls";
 import type {
   ParsedDifficultyData,
   TempoMap,
@@ -23,6 +24,53 @@ function arr(obj: Record<string, unknown>, key: string): Record<string, unknown>
   const v = obj[key];
   if (!Array.isArray(v)) return [];
   return v.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"));
+}
+
+/**
+ * Newer maps light through `lightColorEventBoxGroups`: a rough stand-in as basic events, one light
+ * type per group (in turn), from the first box of each.
+ */
+function boxGroupLights(raw: Record<string, unknown>, tempo: TempoMap): ViewerLightEvent[] {
+  const groups = arr(raw, "lightColorEventBoxGroups");
+  const ids = [...new Set(groups.map((g) => int(g.g)))].sort((a, b) => a - b);
+  const typeOf = new Map(ids.map((id, k) => [id, k % 5]));
+  const events: ViewerLightEvent[] = [];
+  for (const group of groups) {
+    const box = arr(group, "e")[0];
+    if (!box) continue;
+    const type = typeOf.get(int(group.g))!;
+    for (const e of arr(box, "e")) {
+      const beat = num(group.b) + num(e.b);
+      const brightness = num(e.s, 1);
+      const colour = int(e.c);
+      const value = (colour === 1 ? 1 : colour === 2 ? 9 : 5) + (int(e.i) === 1 ? 3 : 0);
+      events.push({
+        beat,
+        timeS: beatToSeconds(beat, tempo),
+        type,
+        value: brightness <= 0 ? 0 : value,
+        floatValue: Math.min(Math.max(brightness, 0), 1.5),
+      });
+    }
+  }
+  events.sort((a, b) => a.timeS - b.timeS);
+
+  // of two events of one type at the same moment the brighter one stays
+  const out: ViewerLightEvent[] = [];
+  const last: ViewerLightEvent[] = [];
+  for (const e of events) {
+    const prev = last[e.type];
+    if (prev && e.timeS - prev.timeS < 0.001) {
+      if (e.floatValue > prev.floatValue) {
+        prev.value = e.value;
+        prev.floatValue = e.floatValue;
+      }
+    } else {
+      last[e.type] = e;
+      out.push(e);
+    }
+  }
+  return out;
 }
 
 /** Parse v3.3.0 (primary) or v2 Beat Saber difficulty JSON into sorted viewer objects. */
@@ -167,6 +215,7 @@ export function parseDifficultyData(
         y: int(o.y),
         w: Math.max(1, int(o.w, 1)),
         h: Math.max(1, int(o.h, 1)),
+        art: parseWallArt(o.customData, tempo.baseBpm),
       };
     })
     .sort((a, b) => a.timeS - b.timeS);
@@ -222,7 +271,7 @@ export function parseDifficultyData(
     et: 5,
     i: e.o ? 1 : 0,
   }));
-  const lightEvents: ViewerLightEvent[] = [...arr(raw, "basicBeatmapEvents"), ...boostEvents]
+  let lightEvents: ViewerLightEvent[] = [...arr(raw, "basicBeatmapEvents"), ...boostEvents]
     .map((e: Record<string, unknown>) => {
       const beat = num(e.b);
       return {
@@ -234,6 +283,16 @@ export function parseDifficultyData(
       };
     })
     .sort((a, b) => a.timeS - b.timeS);
+
+  const lit = (e: ViewerLightEvent) => e.type >= 0 && e.type <= 4;
+  if (!lightEvents.some((e) => lit(e) && e.value > 0)) {
+    const derived = boxGroupLights(raw, tempo);
+    if (derived.length > 0) {
+      lightEvents = [...lightEvents.filter((e) => !lit(e)), ...derived].sort(
+        (a, b) => a.timeS - b.timeS,
+      );
+    }
+  }
 
   return {
     schema: "v3",
@@ -269,6 +328,9 @@ export function queryWindow<T extends TimedObject>(
   return out;
 }
 
+/** Longest duration per list; the lists are never changed after parsing. */
+const longestSpan = new WeakMap<readonly TimedObject[], number>();
+
 /**
  * Return span items (walls, arcs, chains) intersecting `[minTimeS, maxTimeS]`.
  * An item with `[timeS, endTimeS]` overlaps if `endTimeS >= minTimeS && timeS <= maxTimeS`.
@@ -280,9 +342,24 @@ export function querySpanWindow<T extends TimedObject>(
   maxTimeS: number,
 ): T[] {
   if (items.length === 0 || maxTimeS < minTimeS) return [];
+  // nothing that started more than the longest duration ago can still be running
+  let longest = longestSpan.get(items);
+  if (longest === undefined) {
+    longest = 0;
+    for (const item of items) longest = Math.max(longest, getEndTimeS(item) - item.timeS);
+    longestSpan.set(items, longest);
+  }
+  const from = minTimeS - longest - 1e-6;
+  let lo = 0;
+  let hi = items.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (items[mid].timeS < from) lo = mid + 1;
+    else hi = mid;
+  }
   const out: T[] = [];
   // Items are sorted by start timeS, so we can stop once timeS > maxTimeS.
-  for (let i = 0; i < items.length; i += 1) {
+  for (let i = lo; i < items.length; i += 1) {
     const item = items[i];
     if (item.timeS > maxTimeS) break;
     if (getEndTimeS(item) >= minTimeS) {

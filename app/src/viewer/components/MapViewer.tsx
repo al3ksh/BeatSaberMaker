@@ -624,6 +624,7 @@ export function MapViewer({ folder, onClose, onSwitchFolder }: MapViewerProps) {
               <MemoViewerScene
                 difficulty={activeDiff.data}
                 colors={activeDiff.colors}
+                environment={pkg?.environment}
                 njs={activeDiff.jump.njs}
                 halfJumpDurationSec={activeDiff.jump.halfJumpDurationSec}
                 cameraPreset={cameraPreset}

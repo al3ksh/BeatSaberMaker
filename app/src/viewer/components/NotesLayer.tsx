@@ -24,6 +24,7 @@ import {
   cutEffectProgress,
   isHitObjectVisible,
 } from "../visibility";
+import { createMirroredNoteMaterial } from "../stage/shaders";
 import { createSoftGlowTexture } from "../textures";
 import { ARROW_TINT_DARK, ARROW_TINT_LIGHT, RIM_COLOR, RIM_SCALE, type HandColors } from "../colors";
 
@@ -61,6 +62,8 @@ export interface NotesLayerProps {
   hands: readonly [HandColors, HandColors];
   njs: number;
   halfJumpDurationSec: number;
+  /** Half width of the mirror floor. */
+  mirror: number;
   getTimeS: () => number;
 }
 
@@ -71,9 +74,11 @@ export function NotesLayer({
   hands,
   njs,
   halfJumpDurationSec,
+  mirror,
   getTimeS,
 }: NotesLayerProps) {
   const bodyMeshRef = useRef<THREE.InstancedMesh>(null);
+  const imageMeshRef = useRef<THREE.InstancedMesh>(null);
   const rimMeshRef = useRef<THREE.InstancedMesh>(null);
   const arrowMeshRef = useRef<THREE.InstancedMesh>(null);
   const dotMeshRef = useRef<THREE.InstancedMesh>(null);
@@ -96,6 +101,7 @@ export function NotesLayer({
   const cutFaceGeo = useMemo(() => new THREE.PlaneGeometry(NOTE_SIZE * 0.84, NOTE_SIZE * 0.84), []);
   const cutFlashGeo = useMemo(() => new THREE.PlaneGeometry(0.62, 0.62), []);
   const cutSparkGeo = useMemo(() => new THREE.BoxGeometry(0.016, 0.09, 0.016), []);
+  const imageMat = useMemo(() => createMirroredNoteMaterial(), []);
   const glowTex = useMemo(() => createSoftGlowTexture(), []);
 
   useEffect(() => {
@@ -107,7 +113,15 @@ export function NotesLayer({
         mesh.count = 0;
       }
     }
+    // the image in the floor is the same set of blocks, drawn a second time
+    const image = imageMeshRef.current;
+    const body = bodyMeshRef.current;
+    if (image && body) {
+      image.instanceMatrix = body.instanceMatrix;
+      image.instanceColor = body.instanceColor;
+    }
     return () => {
+      imageMat.dispose();
       bodyGeo.dispose();
       arrowGeo.dispose();
       dotGeo.dispose();
@@ -117,7 +131,7 @@ export function NotesLayer({
       cutSparkGeo.dispose();
       glowTex.dispose();
     };
-  }, [bodyGeo, arrowGeo, dotGeo, cutHalfGeo, cutFaceGeo, cutFlashGeo, cutSparkGeo, glowTex]);
+  }, [bodyGeo, arrowGeo, dotGeo, cutHalfGeo, cutFaceGeo, cutFlashGeo, cutSparkGeo, glowTex, imageMat]);
 
   const dummy = useMemo(() => {
     const o = new THREE.Object3D();
@@ -133,7 +147,7 @@ export function NotesLayer({
   );
   const tmpColor = useMemo(() => new THREE.Color(), []);
 
-  useFrame(() => {
+  useFrame(({ camera }) => {
     const bodyMesh = bodyMeshRef.current;
     const arrowMesh = arrowMeshRef.current;
     const dotMesh = dotMeshRef.current;
@@ -237,7 +251,7 @@ export function NotesLayer({
 
       // Two halves: split along the cut line, fly apart with per-note speed, tumble and drop
       if (cutHalfMesh && halfCount + 1 < MAX_CUT_HALVES) {
-        const shrink = Math.max(0.02, 1 - p * 0.2 - p * p * 0.78);
+        const shrink = Math.max(0.02, 0.94 * (1 - p) ** 1.9);
         const fall = (0.2 + r1 * 0.3) * p * p;
         const zCut = -0.02 - easeOut * (0.06 + r2 * 0.16);
         // Whole-note drift along the swing direction
@@ -325,6 +339,10 @@ export function NotesLayer({
     bodyMesh.instanceMatrix.needsUpdate = true;
     if (bodyMesh.instanceColor) bodyMesh.instanceColor.needsUpdate = true;
 
+    if (imageMeshRef.current) imageMeshRef.current.count = bodyCount;
+    imageMat.uniforms.uMirrorHalf.value = mirror;
+    imageMat.uniforms.uViewProjection.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+
     arrowMesh.count = arrowCount;
     arrowMesh.instanceMatrix.needsUpdate = true;
     if (arrowMesh.instanceColor) arrowMesh.instanceColor.needsUpdate = true;
@@ -367,16 +385,23 @@ export function NotesLayer({
   return (
     <group>
       <instancedMesh
+        ref={imageMeshRef}
+        args={[bodyGeo, imageMat, MAX_NOTE_INSTANCES]}
+        count={0}
+        frustumCulled={false}
+        renderOrder={1}
+      />
+      <instancedMesh
         ref={bodyMeshRef}
         args={[bodyGeo, undefined, MAX_NOTE_INSTANCES]}
         frustumCulled={false}
       >
         <meshPhysicalMaterial
-          roughness={0.18}
-          metalness={0.35}
-          clearcoat={0.85}
-          clearcoatRoughness={0.12}
-          envMapIntensity={1.3}
+          roughness={0.34}
+          metalness={0.08}
+          clearcoat={0.6}
+          clearcoatRoughness={0.2}
+          envMapIntensity={0.75}
         />
       </instancedMesh>
 
@@ -394,7 +419,7 @@ export function NotesLayer({
         args={[arrowGeo, undefined, MAX_NOTE_INSTANCES]}
         frustumCulled={false}
       >
-        <meshBasicMaterial color={[2.35, 2.35, 2.65]} toneMapped={false} />
+        <meshBasicMaterial color={[1.3, 1.3, 1.34]} toneMapped={false} />
       </instancedMesh>
 
       <instancedMesh
@@ -402,7 +427,7 @@ export function NotesLayer({
         args={[dotGeo, undefined, MAX_NOTE_INSTANCES]}
         frustumCulled={false}
       >
-        <meshBasicMaterial color={[2.35, 2.35, 2.65]} toneMapped={false} />
+        <meshBasicMaterial color={[1.3, 1.3, 1.34]} toneMapped={false} />
       </instancedMesh>
 
       <instancedMesh
@@ -411,11 +436,11 @@ export function NotesLayer({
         frustumCulled={false}
       >
         <meshPhysicalMaterial
-          roughness={0.2}
-          metalness={0.3}
-          clearcoat={0.8}
-          clearcoatRoughness={0.14}
-          envMapIntensity={1.2}
+          roughness={0.34}
+          metalness={0.08}
+          clearcoat={0.6}
+          clearcoatRoughness={0.2}
+          envMapIntensity={0.75}
         />
       </instancedMesh>
 

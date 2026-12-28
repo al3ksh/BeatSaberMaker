@@ -204,3 +204,29 @@ describe("StepMap", () => {
     expect(screen.getByText("3 levels, starts after 2 in the queue")).toBeInTheDocument();
   });
 });
+
+describe("StepMap wall art", () => {
+  const view = (wallArt?: boolean, onChange = vi.fn()) => (
+    <StepMap
+      config={{ ...PACK_DEFAULT_CONFIG, wallArt }}
+      isRegenerate={false}
+      onChange={onChange}
+      {...PROPS}
+      onGenerate={vi.fn()}
+    />
+  );
+
+  it("is off by default, and says which mod it needs once it is on", () => {
+    const onChange = vi.fn();
+    const { rerender } = render(view(undefined, onChange));
+    const box = screen.getByRole("switch", { name: "Wall art" });
+    expect(box).not.toBeChecked();
+    expect(screen.queryByText(/noodle extensions mod/i)).toBeNull();
+    fireEvent.click(box);
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ wallArt: true }));
+    rerender(view(true, onChange));
+    expect(screen.getByText(/noodle extensions mod/i)).toBeVisible();
+    fireEvent.click(screen.getByRole("switch", { name: "Wall art" }));
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ wallArt: false }));
+  });
+});

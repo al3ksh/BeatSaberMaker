@@ -9,11 +9,11 @@ import { jumpStartLayers } from "../motion";
 import { CAMERA_PRESETS, type CameraPreset } from "../geometry";
 import type { ViewerQualityMode } from "../viewerPrefs";
 import { FreeCamera } from "./FreeCamera";
-import { TrackEnvironment } from "./TrackEnvironment";
 import { NotesLayer } from "./NotesLayer";
 import { WallsAndBombsLayer } from "./WallsAndBombsLayer";
 import { ArcsAndChainsLayer } from "./ArcsAndChainsLayer";
-import { DefaultEnvironmentLights } from "./DefaultEnvironmentLights";
+import { buildStage } from "../stage/stages";
+import { StageView } from "./StageView";
 import * as THREE from "three";
 
 /**
@@ -61,6 +61,8 @@ function FpsProbe() {
 export interface ViewerSceneProps {
   difficulty: ParsedDifficultyData;
   colors?: MapColors;
+  /** The game background the map asks for. */
+  environment?: string;
   njs: number;
   halfJumpDurationSec: number;
   cameraPreset: CameraPreset;
@@ -74,6 +76,7 @@ export interface ViewerSceneProps {
 export function ViewerScene({
   difficulty,
   colors,
+  environment,
   njs,
   halfJumpDurationSec,
   cameraPreset,
@@ -87,19 +90,19 @@ export function ViewerScene({
     () => jumpStartLayers([...difficulty.notes, ...difficulty.bombs]),
     [difficulty],
   );
+  const stage = useMemo(() => buildStage(environment), [environment]);
   const viewerColors = useMemo(() => resolveViewerColors(colors), [colors]);
 
   return (
     <Canvas
       dpr={[1, 2]}
-      camera={{ position: initialCam.position, fov: initialCam.fov, near: 0.1, far: 140 }}
+      camera={{ position: initialCam.position, fov: initialCam.fov, near: 0.1, far: 200 }}
       gl={{ antialias: true, powerPreference: "high-performance", preserveDrawingBuffer: true }}
       className="h-full w-full block bg-[#03040a]"
     >
       <color attach="background" args={["#03040a"]} />
-      <fog attach="fog" args={["#03040a", 16, 66]} />
 
-      <ambientLight intensity={0.22} />
+      <ambientLight intensity={1.15} />
       <directionalLight position={[3.5, 9, 5]} intensity={1.15} color="#f1f5f9" />
       <directionalLight position={[-4, 5, -3]} intensity={0.45} color="#dbe4f0" />
 
@@ -134,12 +137,14 @@ export function ViewerScene({
       <FpsProbe />
       <EnvMapIntensityBridge />
       <FreeCamera preset={cameraPreset} resetKey={cameraReset} />
-      <DefaultEnvironmentLights
+      <StageView
+        stage={stage}
         lightEvents={difficulty.lightEvents}
         colors={viewerColors.lights}
+        hands={viewerColors.hands}
+        cameraPreset={cameraPreset}
         getTimeS={getTimeS}
       />
-      <TrackEnvironment cameraPreset={cameraPreset} hands={viewerColors.hands} />
       <NotesLayer
         notes={difficulty.notes}
         chains={difficulty.chains}
@@ -147,6 +152,7 @@ export function ViewerScene({
         hands={viewerColors.hands}
         njs={njs}
         halfJumpDurationSec={halfJumpDurationSec}
+        mirror={stage.mirror}
         getTimeS={getTimeS}
       />
       <WallsAndBombsLayer
@@ -168,15 +174,15 @@ export function ViewerScene({
       />
 
       {qualityMode === "high" && (
-        <EffectComposer multisampling={0}>
+        <EffectComposer multisampling={4}>
           <Bloom
             mipmapBlur
-            luminanceThreshold={1.0}
-            luminanceSmoothing={0.28}
-            intensity={0.45}
-            radius={0.5}
+            luminanceThreshold={0.85}
+            luminanceSmoothing={0.3}
+            intensity={0.7}
+            radius={0.62}
           />
-          <Vignette eskil={false} offset={0.24} darkness={0.44} />
+          <Vignette eskil={false} offset={0.3} darkness={0.55} />
         </EffectComposer>
       )}
 

@@ -13,6 +13,7 @@ export const PACK_DEFAULT_CONFIG: MapGenerationConfig = {
   colors: "auto",
   seed: 0,
   lightsRules: false,
+  wallArt: false,
 };
 
 /** What is sent to the queue: "pack" while everything is at its default, and never a style. */
@@ -25,6 +26,7 @@ export function finalizeConfig(config: MapGenerationConfig): MapGenerationConfig
     config.lights === 2 &&
     config.environment === "auto" &&
     (config.colors ?? "auto") === "auto" &&
-    !config.lightsRules;
+    !config.lightsRules &&
+    !config.wallArt;
   return { ...config, levels, styles: [], mode: isDefault ? "pack" : "custom" };
 }

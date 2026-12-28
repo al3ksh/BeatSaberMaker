@@ -30,10 +30,11 @@ export const ARROW_TINT_LIGHT = new THREE.Color(1, 1, 1);
 export const ARROW_TINT_DARK = new THREE.Color(0.004, 0.004, 0.006);
 
 const DARK_LUMINANCE = 0.03;
-const BRIGHT_LUMINANCE = 0.6;
+const BRIGHT_LUMINANCE = 0.75;
+const PALE_LUMINANCE = 0.3;
 const DARK_ARC_PEAK = 0.22;
 /** The stage light is dim: white blocks get this much, or they would look grey. No bloom yet. */
-const BRIGHT_BODY_LUMINANCE = 1.7;
+const BRIGHT_BODY_LUMINANCE = 1.15;
 
 const DEFAULT_HANDS: [HandColors, HandColors] = [
   {
@@ -75,6 +76,8 @@ export function resolveHandColors(rgb: MapRgb | undefined, fallback: HandColors)
   base.multiplyScalar(1 / Math.max(base.r, base.g, base.b));
   const peak = bright ? 1.7 : 2.6;
   if (bright) body.multiplyScalar(BRIGHT_BODY_LUMINANCE / lum);
+  // pale blocks are toned down, or their white arrow would not stand out
+  else if (lum > PALE_LUMINANCE && Math.min(body.r, body.g, body.b) > 0.12) body.multiplyScalar(PALE_LUMINANCE / lum);
   return {
     body,
     glow: base.clone().multiplyScalar(peak),

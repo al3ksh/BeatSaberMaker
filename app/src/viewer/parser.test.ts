@@ -83,3 +83,44 @@ describe("viewer parser", () => {
     expect(parsed.lightEvents).toHaveLength(1);
   });
 });
+
+describe("lights of box group maps", () => {
+  const groups = [
+    {
+      b: 4,
+      g: 7,
+      e: [
+        { e: [{ b: 0, c: 0, i: 0, s: 1 }, { b: 1, c: 1, i: 1, s: 3 }, { b: 2, c: 2, s: 0 }] },
+        { e: [{ b: 3, c: 0, s: 1 }] },
+      ],
+    },
+    { b: 4, g: 2, e: [{ e: [{ b: 0, c: 2, s: 0.5 }] }] },
+  ];
+  const parse = (extra: Record<string, unknown>) =>
+    parseDifficultyData({ colorNotes: [], ...extra }, buildTempoMap(60)).lightEvents;
+
+  it("derives basic events from the first box of each group", () => {
+    const events = parse({ lightColorEventBoxGroups: groups });
+    expect(events.map((e) => [e.beat, e.type, e.value, e.floatValue])).toEqual([
+      [4, 1, 5, 1],
+      [4, 0, 9, 0.5],
+      [5, 1, 4, 1.5],
+      [6, 1, 0, 0],
+    ]);
+  });
+
+  it("keeps the brighter of two events of one type at the same moment", () => {
+    const box = (s: number) => ({ b: 1, g: 0, e: [{ e: [{ b: 0, c: 1, s }] }] });
+    const events = parse({ lightColorEventBoxGroups: [box(0.2), box(0.9), box(0.4)] });
+    expect(events).toHaveLength(1);
+    expect(events[0].floatValue).toBe(0.9);
+  });
+
+  it("leaves maps with basic events untouched", () => {
+    const events = parse({
+      basicBeatmapEvents: [{ b: 1, et: 2, i: 1, f: 1 }],
+      lightColorEventBoxGroups: groups,
+    });
+    expect(events.map((e) => [e.type, e.value])).toEqual([[2, 1]]);
+  });
+});

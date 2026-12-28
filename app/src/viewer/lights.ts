@@ -234,6 +234,18 @@ function evalRingValue(
   return f.prevValue + (f.targetValue - f.prevValue) * smooth;
 }
 
+/** One light group at `timeS`; for lights that run a little behind the others. */
+export function channelAt(
+  timeline: LightTimeline,
+  group: LightGroupId,
+  timeS: number,
+  colors?: MapColors,
+): LightChannelState {
+  const boostIdx = lastIndexAtOrBefore(timeline.boosts, timeS);
+  const palette = lightPalette(colors, boostIdx >= 0 && timeline.boosts[boostIdx].value > 0);
+  return evalChannelAt(timeline.channels[group], timeS, palette);
+}
+
 /** Evaluate full DefaultEnvironment lighting state at `timeS` deterministically. */
 export function evaluateLightsAtTime(
   timeline: LightTimeline,

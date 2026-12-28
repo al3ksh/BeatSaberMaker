@@ -6,6 +6,7 @@ import {
   Mountain,
   Palette,
   RefreshCw,
+  Shapes,
   SlidersHorizontal,
   UserRound,
   X,
@@ -272,7 +273,23 @@ export function StepMap({
           value={config.lights}
           onChange={(lights) => onChange({ ...config, lights: lights ?? 0 })}
         />
+        <button
+          type="button"
+          className="opt"
+          role="switch"
+          aria-label={M.wallArtLabel}
+          aria-checked={config.wallArt ?? false}
+          title={M.wallArtHint}
+          onClick={() => onChange({ ...config, wallArt: !config.wallArt })}
+        >
+          <Shapes />
+          <span>
+            <small>{M.wallArtLabel}</small>
+            <b>{config.wallArt ? M.wallArtOn : M.wallArtOff}</b>
+          </span>
+        </button>
       </div>
+      {config.wallArt && <p className="hint" role="status">{M.wallArtHint}</p>}
 
       {error && <p className="error" role="alert">{error}</p>}
       <div className="go">

@@ -555,6 +555,7 @@ export class QueueManager {
         colors: cfg.colors ?? "auto",
         seed: cfg.seed,
         lights_rules: cfg.lightsRules,
+        wall_art: cfg.wallArt ?? false,
         title: item.request.title,
         artist: item.request.artist,
         cover_src: cached.coverCachePath,

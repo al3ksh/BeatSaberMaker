@@ -52,6 +52,7 @@ export interface MapGenerationConfig {
   colors?: string;
   seed: number;
   lightsRules: boolean;
+  wallArt?: boolean;
 }
 
 export interface StartGenerationRequest {
