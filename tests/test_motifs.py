@@ -45,7 +45,7 @@ def test_rules_hold_and_the_middle_stays_free(bpm, columns):
 def test_calm_maps_get_more_walls_than_dense_ones():
     per_minute = [np.mean([len(run(song(), nps=nps, seed=s)[0]) for s in range(20)]) / 2 for nps in (1.5, 4.0, 8.0)]
     assert per_minute[0] > per_minute[1] > per_minute[2]
-    assert 40 <= per_minute[0] <= 62 and 16 <= per_minute[2] <= 30
+    assert 50 <= per_minute[0] <= 75 and 34 <= per_minute[2] <= 55
 
 
 def test_outer_columns_only_when_empty_and_calm():
@@ -58,7 +58,7 @@ def test_outer_columns_only_when_empty_and_calm():
 @pytest.mark.parametrize("bpm", [60.0, 90.0, 150.0, 218.0, 224.0])
 def test_walls_per_minute_do_not_depend_on_the_tempo(bpm):
     count = np.mean([len(run(song(bpm=bpm), nps=3.0, level=2, seed=s, bpm=bpm)[0]) for s in range(10)]) / 2
-    assert 28 <= count <= 45
+    assert 38 <= count <= 58
 
 
 def test_an_arc_keeps_the_walls_outside():
@@ -95,6 +95,16 @@ def test_silence_level_zero_and_too_few_notes_change_nothing():
     assert walls and max(w.time_s for w in walls) < 60.0
 
 
+@pytest.mark.parametrize("nps", [1.7, 3.3, 5.0])
+def test_a_quiet_half_of_the_song_is_not_left_bare(nps):
+    loud_then_quiet = mel(3.0)
+    loud_then_quiet[int(60 * FRAMES_PER_SECOND):] = 1.0
+    for seed in range(10):
+        walls, _ = add_motifs(song(), loud_then_quiet, BPM, 0.0, DURATION, 1, seed, 0.8, nps)
+        t = [0.0, *times(walls), DURATION]
+        assert max(b - a for a, b in zip(t, t[1:])) <= 26.0
+
+
 def test_same_seed_same_walls_and_every_motif_is_used():
     assert run(song(), seed=4) == run(song(), seed=4)
     shapes = {(w.y, w.h, round(w.duration_s, 3)) for s in range(40) for w in run(song(), nps=3.5, seed=s)[0]}
@@ -108,5 +118,5 @@ def test_many_learned_walls_are_thinned_but_shows_keep_theirs():
     side = [Obstacle(t, t * 2, 0.2, 0.4, 4, 0, 1, 5) for t in np.arange(0.0, DURATION, 0.75)]
     show = Show("walls", "gates", 50.0, 60.0)
     walls, count = run(song(), nps=6.0, level=2, obstacles=side, shows=[show])
-    assert count > 0 and len(walls) <= 60
+    assert count > 0 and len(walls) <= 85 < len(side)
     assert {o for o in side if 50.0 <= o.time_s <= 60.0} <= set(walls)

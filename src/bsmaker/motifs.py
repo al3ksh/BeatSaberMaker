@@ -2,8 +2,9 @@
 
 The newest official maps (OST 9) keep walls going along with the notes at every level, about 40-50 a
 minute: a side wall that climbs in steps, small walls that run up one side and down the other, quick
-low ticks, full walls on the accents. Dense maps that players love have few of them (about 15 a
-minute), so motifs fill up the learned walls to a number per minute that falls with the density.
+low ticks, full walls on the accents. Dense maps that players love have fewer of them, so motifs fill
+up the learned walls to a number per minute that falls with the density. They go where the song has
+been without walls for longest, so no stretch of the map is left bare.
 
 Motifs stand outside the note columns. In calm maps low ones move into the outer columns where these
 are empty for the whole motif. The two middle columns always stay free: this is only something to look at.
@@ -23,9 +24,10 @@ from bsmaker.shows import MAX_STEP_S, MIN_WALL_STEP_S, WALL_BEFORE_S, Show, Soun
 
 PHRASE_BEATS = 8
 BLOCK_PHRASES = 4  # this many phrases in a row share a motif
-CALM_WALLS = 45.0  # per minute, learned walls included, in the easiest maps ...
-DENSE_WALLS = 18.0  # ... and in the densest
-MIN_MOTIF_SHARE = 0.4  # of those walls come from motifs, however many learned ones there are
+CALM_WALLS = 52.0  # per minute, learned walls included, in the easiest maps ...
+DENSE_WALLS = 36.0  # ... and in the densest
+MIN_MOTIF_SHARE = 0.65  # of those walls come from motifs, however many learned ones there are
+BARE_S = 20.0  # without walls for this long: as urgent as it gets
 LEVEL_FACTOR = {1: 0.8, 2: 1.0, 3: 1.2}
 INNER_MAX_ENERGY = 0.6  # denser maps keep the note columns clear
 INNER_MAX_HEIGHT = 2  # higher walls hide what comes behind them
@@ -48,6 +50,10 @@ _MOTIFS: dict[str, tuple[tuple[float, float], list[Step]]] = {  # energy range, 
     "low_rails": ((0.0, 0.8), [(2 * k, k, 0, 1, 1.75) for k in _BOTH]),
     "swap": ((0.2, 1.0), [(k, k % 2, 2, 3, 0.6) for k in range(4)]),
     "accents": ((0.3, 1.0), [(k, k % 2, 0, 5, 0.35) for k in range(4)]),
+    "towers": ((0.3, 1.0), [(k, s, 0, 5, 0.3) for k in range(4) for s in _BOTH]),
+    "helix": ((0.15, 1.0), [(k / 2, k % 2, min(k, 7 - k) * 2 // 3, 2, 0.4) for k in range(8)]),
+    "build": ((0.0, 1.0), [(k, s, 0, h, 0.8) for k, h in enumerate((1, 2, 3, 5)) for s in _BOTH]),
+    "teeth": ((0.3, 1.0), [(k / 2, s, 0, (5, 3, 1)[k % 3], 0.25) for k in range(6) for s in _BOTH]),
 }
 
 
@@ -104,9 +110,18 @@ def add_motifs(notes: Sequence[Note], mel: np.ndarray, bpm: float, offset_s: flo
     target = minutes * LEVEL_FACTOR[min(level, 3)] * (CALM_WALLS + (DENSE_WALLS - CALM_WALLS) * energy)
     placed: list[tuple[float, float]] = []
     motif_walls: list[Obstacle] = []
-    for _, k in sorted(phrases, reverse=True):
+    busy = [(s.start_s, s.end_s) for s in shows]
+
+    def urgency(phrase: tuple[float, int]) -> float:
+        mid = offset_s + (phrase[1] + 0.5) * phrase_s
+        gap = min((max(a - mid, mid - b, 0.0) for a, b in (*busy, *placed)), default=BARE_S)
+        return phrase[0] + 3.0 * min(gap / BARE_S, 1.0)
+
+    while phrases:
         if len(obstacles) >= target and len(motif_walls) >= MIN_MOTIF_SHARE * target:
             break
+        phrases.remove(best := max(phrases, key=urgency))
+        k = best[1]
         steps = _MOTIFS[motif_of[k // BLOCK_PHRASES]][1]
         unit = _spread(steps, beat_s) * beat_s
         length = max(s[0] + s[4] for s in steps) * unit
