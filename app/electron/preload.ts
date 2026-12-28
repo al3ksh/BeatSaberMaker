@@ -47,6 +47,8 @@ contextBridge.exposeInMainWorld("bsm", {
   checkForUpdates: () => ipcRenderer.invoke("bsm:checkForUpdates"),
   installUpdate: () => ipcRenderer.invoke("bsm:installUpdate"),
   readMapForViewer: (folder: string) => ipcRenderer.invoke("bsm:readMapForViewer", folder),
+  readMapDensity: (folder: string) => ipcRenderer.invoke("bsm:readMapDensity", folder),
+  openInArcViewer: (folder: string) => ipcRenderer.invoke("bsm:openInArcViewer", folder),
   onQueueChanged: (cb: (items: QueueItem[]) => void) =>
     subscribe<QueueItem[]>("bsm:queueChanged", cb),
   onQueueProgress: (cb: (ev: QueueProgressEvent) => void) =>

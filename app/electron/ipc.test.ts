@@ -160,6 +160,7 @@ function makeDeps(overrides: Partial<IpcDeps> = {}): {
       engineStderr: vi.fn(),
       getLogsDir: vi.fn(() => "C:\\userData\\logs"),
     } as unknown as IpcDeps["logger"],
+    mapServer: { open: vi.fn(async () => {}) } as unknown as IpcDeps["mapServer"],
     getWindow: () => null,
     ...overrides,
   };
@@ -640,5 +641,29 @@ describe("IPC queue handlers", () => {
     expect(cbLibrary).toHaveBeenCalledWith([{ id: "lib-1" }]);
     unsubLibrary();
     expect(ipcRendererRemoveListener).toHaveBeenCalledWith("bsm:libraryChanged", listenerLibrary);
+  });
+});
+
+describe("IPC map handlers", () => {
+  beforeEach(() => {
+    handlers.clear();
+  });
+
+  it("opens ArcViewer only for a library or CustomLevels map", async () => {
+    const { registerIpcHandlers } = await import("./ipc");
+    const { deps } = makeDeps();
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "bsm-ipc-"));
+    (deps.libraryStore.list as ReturnType<typeof vi.fn>).mockResolvedValue([{ folder: dir }]);
+    registerIpcHandlers(deps);
+
+    await handlers.get("bsm:openInArcViewer")!({}, dir);
+    await expect(handlers.get("bsm:openInArcViewer")!({}, os.tmpdir())).rejects.toThrow(
+      "BSM_CODE:not_found",
+    );
+    expect(deps.mapServer.open).toHaveBeenCalledTimes(1);
+    await expect(handlers.get("bsm:readMapDensity")!({}, dir)).rejects.toThrow(
+      "BSM_CODE:not_found",
+    );
+    await fs.rm(dir, { recursive: true, force: true });
   });
 });
