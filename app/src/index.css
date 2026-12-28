@@ -1891,14 +1891,85 @@
   outline-color: var(--ink);
 }
 
-.loading {
+/* The first screen, drawn twice: each copy is one side of the cut that opens the app. */
+.splash {
   position: fixed;
+  inset: 0;
+  z-index: 100;
+}
+.splash.open {
+  pointer-events: none;
+}
+.splash > div {
+  position: absolute;
   inset: 0;
   display: grid;
   place-content: center;
   justify-items: center;
-  gap: 16px;
+  gap: 34px;
+  background: radial-gradient(60vmax 44vmax at 50% 46%, #25222e, #141318 72%), #141318;
+}
+.splash > div:nth-child(1) {
+  clip-path: polygon(0 0, 53% 0, 47% 100%, 0 100%);
+}
+.splash > div:nth-child(2) {
+  clip-path: polygon(calc(53% - 1px) 0, 100% 0, 100% 100%, calc(47% - 1px) 100%);
+}
+.splash > i {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  clip-path: polygon(calc(53% - 2px) 0, calc(53% + 2px) 0, calc(47% + 2px) 100%, calc(47% - 2px) 100%);
+  opacity: 0;
+}
+.splash .pair {
+  display: flex;
+  gap: 40px;
+}
+.splash .pair i {
+  display: grid;
+  place-items: start center;
+  width: 86px;
+  height: 86px;
+  padding-top: 17px;
+  border-radius: 17px;
+  background: linear-gradient(rgb(255 255 255 / 0.13), transparent 45%), var(--red);
+  box-shadow: 0 22px 34px -20px rgb(0 0 0 / 0.8);
+  animation: pair 0.62s ease-in-out infinite alternate;
+}
+.splash .pair i::after {
+  content: "";
+  width: 56px;
+  height: 25px;
+  background: #fff;
+  clip-path: polygon(0 0, 100% 0, 100% 24%, 50% 100%, 0 24%);
+}
+.splash .pair i + i {
+  background-color: var(--blue);
+  animation-direction: alternate-reverse;
+}
+.splash p {
   color: var(--dim);
+  font-weight: 600;
+  animation: appear 0.4s 0.35s backwards;
+}
+@keyframes pair {
+  from {
+    transform: translateY(9px);
+  }
+  to {
+    transform: translateY(-9px);
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .splash .pair i {
+    animation: none;
+  }
 }
 
 @keyframes eq {

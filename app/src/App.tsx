@@ -26,6 +26,7 @@ import { QueueStatusBar } from "./components/QueueStatusBar";
 import { SettingsButton } from "./components/SettingsButton";
 import { SettingsView } from "./components/SettingsView";
 import { SetupStrip, useSetup } from "./components/Setup";
+import { Splash } from "./components/Splash";
 import { Toast } from "./components/Toast";
 import { type Tab, TopBar } from "./components/TopBar";
 import { Thumb } from "./components/layout";
@@ -395,20 +396,15 @@ export function App() {
 
   if (!startup || !settings) {
     return (
-      <Shell>
-        <div className="loading">
-          <span className="logo" aria-hidden="true">
-            <i />
-            <i />
-          </span>
-          {EN.common.startingEngine}
-        </div>
-      </Shell>
+      <>
+        <Splash key="splash" />
+      </>
     );
   }
 
   return (
     <>
+      <Splash key="splash" ready />
       <Shell>
         <TopBar
           tab={tab}
