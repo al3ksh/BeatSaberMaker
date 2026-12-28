@@ -96,7 +96,6 @@ export const EN = {
     back: "Back",
     cancel: "Cancel",
     close: "Close",
-    save: "Save",
     loading: "Loading...",
     startingEngine: "Starting engine...",
     unknownArtist: "Unknown Artist",

@@ -111,6 +111,10 @@
     color: var(--fg);
     border-bottom-color: var(--fg);
   }
+  .tab {
+    padding: 0 6px;
+    margin: 0 -6px;
+  }
   .shell .tab:focus-visible {
     outline-offset: -4px;
   }
@@ -475,6 +479,9 @@
     border: 1px solid var(--line);
     background: var(--side);
   }
+  .select:not(.down) > button {
+    margin-left: 7px;
+  }
   .select.down ul {
     bottom: auto;
     top: calc(100% + 4px);
@@ -510,17 +517,26 @@
     bottom: -24px;
     background: var(--side);
   }
-  .end .pri,
+  .end > .pri,
   .end .grow {
     flex: 1;
   }
   .side .end.stack {
     flex-direction: column;
-    padding-top: 12px;
+    padding-top: 8px;
+    gap: 6px;
   }
-  .end.stack .pri,
-  .end.stack .btn.grow {
+  .end.stack > .pri,
+  .end.stack > .btn.grow {
     flex: none;
+  }
+  .end.stack .links .link {
+    padding: 3px 0;
+  }
+  /* A finished map's panel has more to show: the cover gives way on short windows. */
+  .side .cov.fit {
+    width: min(100%, max(140px, calc(100vh - 408px - var(--extra, 0px))));
+    margin-inline: auto;
   }
   .links {
     display: flex;

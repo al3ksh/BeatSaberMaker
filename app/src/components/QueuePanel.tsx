@@ -83,8 +83,18 @@ function DoneDetails({ result, palettes }: { result: GenerateOutput; palettes?: 
   }
   const notices = collectInfoNotices(result);
 
+  // It opens below the chart, often under the fold.
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // Not scrollIntoView: that would also move the window under the top bar.
+    const panel = ref.current?.closest("aside");
+    if (!panel) return;
+    panel.scrollTop +=
+      ref.current!.getBoundingClientRect().top - panel.getBoundingClientRect().top - 16;
+  }, []);
+
   return (
-    <div className="mt-3">
+    <div ref={ref} className="mt-3">
       <table className="levels-table" data-testid="done-levels-table">
         <thead>
           <tr>

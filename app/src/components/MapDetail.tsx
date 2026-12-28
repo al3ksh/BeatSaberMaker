@@ -69,7 +69,13 @@ export function MapDetail({
 
   return (
     <>
-      <Cover src={cover} colors={colors} />
+      <Cover
+        src={cover}
+        colors={colors}
+        fit
+        // Room for the notice above the buttons.
+        style={{ "--extra": note || error ? "44px" : "0px" } as React.CSSProperties}
+      />
       <span className="t title">{title}</span>
       <span className="d meta">
         <span>{artist}</span>

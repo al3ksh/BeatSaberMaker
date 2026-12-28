@@ -43,14 +43,20 @@ export function Cover({
   src,
   alt = "",
   colors = DEFAULT_COLORS,
+  fit,
+  style,
 }: {
   src: string | null | undefined;
   alt?: string;
   colors?: SaberColors;
+  /** Shrinks with the window height. */
+  fit?: boolean;
+  style?: React.CSSProperties;
 }) {
-  if (src) return <img key={src} className="cov" src={src} alt={alt} />;
+  const className = fit ? "cov fit" : "cov";
+  if (src) return <img key={src} className={className} style={style} src={src} alt={alt} />;
   return (
-    <svg className="cov" viewBox="0 0 100 100" aria-hidden="true">
+    <svg className={className} style={style} viewBox="0 0 100 100" aria-hidden="true">
       <rect width="100" height="100" fill={colors.left} />
       <path d="M100 0V100H0Z" fill={colors.right} />
     </svg>
@@ -76,7 +82,7 @@ export function useDensity(folder: string | null | undefined): MapDensity | null
   return loaded && loaded.folder === folder ? loaded.density : null;
 }
 
-function useCanvas(draw: (g: CanvasRenderingContext2D, w: number, h: number) => void) {
+export function useCanvas(draw: (g: CanvasRenderingContext2D, w: number, h: number) => void) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current;
@@ -144,8 +150,6 @@ export function Strip({
     />
   );
 }
-
-export { useCanvas };
 
 export function formatDuration(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) {
