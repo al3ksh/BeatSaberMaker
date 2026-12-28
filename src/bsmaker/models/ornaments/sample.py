@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
 import torch
 
+from bsmaker.audio.beats import felt_beat_s
 from bsmaker.audio.decode import SAMPLE_RATE
 from bsmaker.audio.mel import HOP
 from bsmaker.data.layer_stats import level_rate
@@ -99,6 +100,123 @@ def snap_arc_tail(arc: Arc, notes: Sequence[Note]) -> Arc:
     if max(abs(nxt.x - arc.tx), abs(nxt.y - arc.ty)) > SNAP_MAX_CELLS:
         return arc
     return replace(arc, tail_time_s=nxt.time_s, tail_beat=nxt.beat, tx=nxt.x, ty=nxt.y, td=nxt.direction)
+
+
+# Newest official maps (OST 9) draw short arcs flatter, the more so the sparser the map.
+SOFT_MAX_BEATS = 2.05
+SOFT_MIN_S, SOFT_MAX_S = 1.0, 1.5  # the arcs of a show are longer
+
+
+def soften_arcs(arcs: Sequence[Arc], nps: float, bpm: float) -> list[Arc]:
+    """Shorten the control points of short arcs; long arcs keep the full curve."""
+    mu = 0.5 if nps < 3 else 0.6 if nps < 5 else 0.7
+    beats_s = SOFT_MAX_BEATS * felt_beat_s(bpm) if bpm > 0 else 0.0
+    max_s = min(max(beats_s, SOFT_MIN_S), SOFT_MAX_S)
+    return [replace(a, mu=mu, tmu=mu) if a.tail_time_s - a.time_s <= max_s + 1e-6 else a
+            for a in arcs]
+
+
+# Official maps: 24-27% of arcs hand over to another arc of the same hand (swings in a series).
+LINK_SHARE = 0.27
+LINK_MIN_S = 0.2
+LINK_MAX_S = 1.15  # always allowed, or nothing would link at very high BPM
+LINK_MAX_BEATS = 2.05  # slow songs may link further apart, in felt beats
+LINK_CAP_S = 1.6
+LINK_MAX_SERIES = 4
+
+
+def _spot(color: int, time_s: float, x: int, y: int) -> tuple[int, float, int, int]:
+    return color, round(time_s, 6), x, y
+
+
+def _head(arc: Arc) -> tuple[int, float, int, int]:
+    return _spot(arc.color, arc.time_s, arc.x, arc.y)
+
+
+def _tail(arc: Arc) -> tuple[int, float, int, int]:
+    return _spot(arc.color, arc.tail_time_s, arc.tx, arc.ty)
+
+
+def link_arcs(arcs: Sequence[Arc], notes: Sequence[Note], blocked: set[tuple[int, float]],
+              strength: Mapping[tuple[int, float], float], beat_s: float) -> list[Arc]:
+    """Make series of arcs by replacing: the count already matches human maps and must not change.
+
+    An arc from the note where another arc ends is added (strongest first) and a weak lone arc
+    is removed, until `LINK_SHARE` of the arcs hand over to a next one. `blocked` and `strength`
+    are keyed by (color, time_s); `blocked` notes (chain heads) never start a link. A link spans
+    `LINK_MIN_S` to `LINK_MAX_S` seconds, or `LINK_MAX_BEATS` of `beat_s` (the felt beat) up to
+    `LINK_CAP_S`, if that is longer: a swing takes a time, not a number of beats.
+    """
+    max_gap = max(LINK_MAX_S, min(LINK_MAX_BEATS * beat_s, LINK_CAP_S))
+    idx = NoteIndex(notes)
+    at: dict[tuple[int, float], list[Note]] = {}
+    for n in idx.notes:
+        at.setdefault((n.color, n.time_s), []).append(n)
+    by_spot = {_spot(n.color, n.time_s, n.x, n.y): n for n in idx.notes}
+
+    def next_notes(color: int, time_s: float) -> list[Note]:
+        t = idx.next_time(color, time_s)
+        return [] if t is None else at[color, t]
+
+    def strength_of(arc: Arc) -> float:
+        return strength.get((arc.color, arc.time_s), 0.0)
+
+    out = sorted(arcs, key=lambda a: (a.time_s, a.color))
+    while out:
+        heads = {_head(a) for a in out}
+        if sum(_tail(a) in heads for a in out) >= LINK_SHARE * len(out):
+            break
+        # arcs in the longest series ending at / starting from a note; `out` is in head order
+        before: dict[tuple, int] = {}
+        for a in out:
+            before[_tail(a)] = max(before.get(_tail(a), 0), before.get(_head(a), 0) + 1)
+        after: dict[tuple, int] = {}
+        for a in reversed(out):
+            after[_head(a)] = max(after.get(_head(a), 0), after.get(_tail(a), 0) + 1)
+        headed = {(a.color, round(a.time_s, 6)) for a in out}
+
+        links = []
+        for spot, length in before.items():
+            n = by_spot.get(spot)
+            if n is None or n.direction == 8 or spot[:2] in headed:
+                continue
+            if (n.color, n.time_s) in blocked or len(at[n.color, n.time_s]) > 1:
+                continue
+            nxt = next_notes(n.color, n.time_s)
+            if len(nxt) != 1:
+                continue
+            m = nxt[0]
+            gap = m.time_s - n.time_s
+            if not LINK_MIN_S - 1e-6 <= gap <= max_gap + 1e-6:
+                continue
+            if length + 1 + after.get(_spot(m.color, m.time_s, m.x, m.y), 0) > LINK_MAX_SERIES:
+                continue
+            links.append(Arc(n.time_s, n.beat, n.color, n.x, n.y, n.direction,
+                             m.time_s, m.beat, m.x, m.y, m.direction))
+        links.sort(key=lambda a: (-strength_of(a), a.time_s, a.color))
+
+        for link in links:
+            if not arc_ok(link, idx):
+                continue
+            grown = [*out, link]
+            heads = {_head(a) for a in grown}
+            tails = {_tail(a) for a in grown}
+            lone = [i for i, a in enumerate(out) if _head(a) not in tails and _tail(a) not in heads]
+            if not lone:
+                continue
+
+            def keep_rank(i: int) -> tuple:
+                a = out[i]
+                on_next = any(_tail(a) == _spot(n.color, n.time_s, n.x, n.y)
+                              for n in next_notes(a.color, a.time_s))
+                return on_next, strength_of(a), a.time_s, a.color
+
+            del grown[min(lone, key=keep_rank)]
+            out = sorted(grown, key=lambda a: (a.time_s, a.color))
+            break
+        else:
+            break
+    return out
 
 
 @torch.no_grad()
@@ -219,6 +337,11 @@ def sample_ornaments(loaded: LoadedOrnaments, notes: Sequence[Note], mel: np.nda
         direction = int(rng.choice(9, p=_softmax(probs["arc_dir"][i], TEMPERATURE)))
         arc = _build_arc(n, ARC_LENGTH_BEATS[cls - 1], cell % 4, cell // 4, direction, beat_s)
         arcs.append(snap_arc_tail(arc, notes))
+    strength: dict[tuple[int, float], float] = {}
+    for i, n in enumerate(notes):
+        key = (n.color, n.time_s)
+        strength[key] = max(strength.get(key, 0.0), 1.0 - float(p_arc[i, 0]))
+    arcs = link_arcs(arcs, notes, {(c.color, c.time_s) for c in chains}, strength, felt_beat_s(bpm))
     if is_cancelled is not None and is_cancelled():
         raise GenerateCancelled("cancelled")
     report = OrnamentReport(want_arcs, want_chains, len(arcs), len(chains), rejected_chain,

@@ -149,6 +149,10 @@ describe("EngineManager", () => {
     // Respawns cleanly for next request
     const info = await mgr.request<{ pid: number }>("info", {});
     expect(info.pid).toBeGreaterThan(0);
+
+    // Two who stop it at once both wait for the end of the process.
+    void mgr.stop();
     await mgr.stop();
+    expect(() => process.kill(info.pid, 0)).toThrow();
   });
 });

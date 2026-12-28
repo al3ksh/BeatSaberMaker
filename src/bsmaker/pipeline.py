@@ -157,7 +157,9 @@ def run_generate(
     lights: int = 0,
     flow: int | None = None,
     environment: str = "DefaultEnvironment",
+    colors: str = "default",
     lights_rules: bool = False,
+    wall_art: bool = False,
     ffmpeg_path: Path | None = None,
     progress: ProgressCallback | None = None,
     is_cancelled: CancelCheck | None = None,
@@ -181,17 +183,19 @@ def run_generate(
         assert nps is not None
         target_nps_list = [float(nps)]
 
-    need_orn_decor = (ornaments > 0) if ornaments is not None else any(
+    # On auto, dense maps get no arcs but still some walls and bombs.
+    need_orn = (ornaments > 0) if ornaments is not None else any(
         auto_ornaments_level(x) > 0 for x in target_nps_list
     )
+    need_decor = ornaments is None or ornaments > 0
     need_lights_model = lights > 0 and not lights_rules
-    need_layer_stats = need_orn_decor or need_lights_model
+    need_layer_stats = need_decor or need_lights_model
 
     lm = pipeline.layer_models
     active_lm = LayerModels(
-        ornaments=lm.ornaments if need_orn_decor else None,
-        decor_when=lm.decor_when if need_orn_decor else None,
-        decor_what=lm.decor_what if need_orn_decor else None,
+        ornaments=lm.ornaments if need_orn else None,
+        decor_when=lm.decor_when if need_decor else None,
+        decor_what=lm.decor_what if need_decor else None,
         lights_when=lm.lights_when if need_lights_model else None,
         lights_what=lm.lights_what if need_lights_model else None,
     )
@@ -201,7 +205,8 @@ def run_generate(
         extra.append(NO_PLAYABILITY_WARNING)
 
     needed_slots = (
-        (("ornaments", "decor-when", "decor-what") if need_orn_decor else ())
+        (("ornaments",) if need_orn else ())
+        + (("decor-when", "decor-what") if need_decor else ())
         + (("lights-when", "lights-what") if need_lights_model else ())
     )
     for w in pipeline.layer_warnings:
@@ -240,9 +245,11 @@ def run_generate(
         lights=lights,
         flow=flow_level,
         environment=environment,
+        colors=colors,
         layer_models=active_lm,
         layer_stats=pipeline.layer_stats,
         lights_rules=lights_rules,
+        wall_art=wall_art,
         ffmpeg_path=ffmpeg_path,
         progress=progress,
         is_cancelled=is_cancelled,

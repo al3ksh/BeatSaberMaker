@@ -1,3 +1,5 @@
+import { approachZ } from "./motion";
+
 export const CUT_EFFECT_DURATION_S = 0.22;
 
 /** Notes & bombs appear during [timeS - hjd, timeS) and vanish at exact hit time b. */
@@ -40,10 +42,11 @@ export function computeWallZSpan(
   endTimeS: number,
   currentTimeS: number,
   njs: number,
+  halfJumpS = Infinity,
 ): { zBack: number; zFront: number } | null {
   if (currentTimeS >= endTimeS) return null;
-  const zFrontRaw = (currentTimeS - startTimeS) * njs;
-  const zBack = (currentTimeS - endTimeS) * njs;
+  const zFrontRaw = approachZ(startTimeS - currentTimeS, halfJumpS, njs);
+  const zBack = approachZ(endTimeS - currentTimeS, halfJumpS, njs);
   const zFront = Math.min(zFrontRaw, 0);
   if (zFront - zBack <= 1e-4) return null;
   return { zBack, zFront };

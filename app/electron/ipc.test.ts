@@ -160,6 +160,7 @@ function makeDeps(overrides: Partial<IpcDeps> = {}): {
       engineStderr: vi.fn(),
       getLogsDir: vi.fn(() => "C:\\userData\\logs"),
     } as unknown as IpcDeps["logger"],
+    mapServer: { open: vi.fn(async () => {}) } as unknown as IpcDeps["mapServer"],
     getWindow: () => null,
     ...overrides,
   };
@@ -399,6 +400,54 @@ describe("IPC queue handlers", () => {
     expect(mocks.engine.request).toHaveBeenCalledWith("info", { device: "cpu" });
   });
 
+  it("holds the queue until the engine and the game's folder are both there", async () => {
+    const { registerIpcHandlers } = await import("./ipc");
+    const { deps, mocks } = makeDeps();
+    const { queueManager, enginePack, engine, settingsStore } = mocks;
+    const settings = { customLevels: "", device: "auto", exportDir: "C:\\D", engineVersionInstalled: null };
+    settingsStore.load.mockResolvedValue(settings);
+    settingsStore.save.mockImplementation(async (partial: object) => ({ ...settings, ...partial }));
+    queueManager.getItems.mockReturnValue([]);
+    enginePack.needsInstall.mockResolvedValue(true);
+    engine.request.mockResolvedValue({ detected_custom_levels: null });
+    const held = () => queueManager.pause.mock.calls.length - queueManager.resume.mock.calls.length;
+
+    registerIpcHandlers(deps);
+    await handlers.get("bsm:getStartupState")!({});
+    await handlers.get("bsm:getStartupState")!({});
+    expect(held()).toBe(1);
+    expect(queueManager.kick).not.toHaveBeenCalled();
+
+    // Two requests at once are one download.
+    const install = handlers.get("bsm:installEnginePack")!;
+    await Promise.all([install({}), install({})]);
+    expect(enginePack.install).toHaveBeenCalledTimes(1);
+    enginePack.needsInstall.mockResolvedValue(false);
+    expect(held()).toBe(1);
+    expect(queueManager.kick).not.toHaveBeenCalled();
+
+    await handlers.get("bsm:saveSettings")!({}, { customLevels: "C:\\CL" });
+    expect(held()).toBe(0);
+    expect(queueManager.kick).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the queue held after a failed download", async () => {
+    const { registerIpcHandlers } = await import("./ipc");
+    const { deps, mocks } = makeDeps();
+    mocks.enginePack.needsInstall.mockResolvedValue(true);
+    mocks.enginePack.install.mockRejectedValueOnce(new Error("offline"));
+    registerIpcHandlers(deps);
+    await handlers.get("bsm:getStartupState")!({});
+    await expect(handlers.get("bsm:installEnginePack")!({})).rejects.toThrow("offline");
+    expect(mocks.queueManager.kick).not.toHaveBeenCalled();
+    expect(mocks.queueManager.pause).toHaveBeenCalledTimes(2);
+    expect(mocks.queueManager.resume).toHaveBeenCalledTimes(1);
+
+    await handlers.get("bsm:installEnginePack")!({});
+    expect(mocks.queueManager.resume).toHaveBeenCalledTimes(3);
+    expect(mocks.queueManager.kick).toHaveBeenCalledTimes(1);
+  });
+
   it("refuses to delete a library entry while its regeneration is active", async () => {
     const { registerIpcHandlers } = await import("./ipc");
     const { deps, mocks } = makeDeps();
@@ -417,7 +466,7 @@ describe("IPC queue handlers", () => {
     expect(deps.libraryStore.deleteEntry).not.toHaveBeenCalled();
   });
 
-  it("installEnginePack pauses real QueueManager so waiting item does not start until install completes and FirstRun getInfo does not block", async () => {
+  it("installEnginePack pauses real QueueManager so waiting item does not start until install completes and getInfo does not block", async () => {
     const { registerIpcHandlers } = await import("./ipc");
     const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "bsm-ipc-install-"));
     const customLevels = path.join(tmp, "CustomLevels");
@@ -640,5 +689,37 @@ describe("IPC queue handlers", () => {
     expect(cbLibrary).toHaveBeenCalledWith([{ id: "lib-1" }]);
     unsubLibrary();
     expect(ipcRendererRemoveListener).toHaveBeenCalledWith("bsm:libraryChanged", listenerLibrary);
+  });
+});
+
+describe("IPC map handlers", () => {
+  beforeEach(() => {
+    handlers.clear();
+  });
+
+  it("opens ArcViewer only for a library or CustomLevels map", async () => {
+    const { registerIpcHandlers } = await import("./ipc");
+    const { deps } = makeDeps();
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "bsm-ipc-"));
+    (deps.libraryStore.list as ReturnType<typeof vi.fn>).mockResolvedValue([{ folder: dir }]);
+    registerIpcHandlers(deps);
+
+    await handlers.get("bsm:openInArcViewer")!({}, dir);
+    await expect(handlers.get("bsm:openInArcViewer")!({}, os.tmpdir())).rejects.toThrow(
+      "BSM_CODE:not_found",
+    );
+    expect(deps.mapServer.open).toHaveBeenCalledTimes(1);
+
+    const { shell } = await import("electron");
+    await handlers.get("bsm:openPath")!({}, os.tmpdir());
+    await handlers.get("bsm:openPath")!({}, process.execPath);
+    expect(shell.openPath).not.toHaveBeenCalled();
+    await handlers.get("bsm:openPath")!({}, dir);
+    expect(shell.openPath).toHaveBeenCalledWith(path.resolve(dir));
+
+    await expect(handlers.get("bsm:readMapDensity")!({}, dir)).rejects.toThrow(
+      "BSM_CODE:not_found",
+    );
+    await fs.rm(dir, { recursive: true, force: true });
   });
 });

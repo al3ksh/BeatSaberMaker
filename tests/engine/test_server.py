@@ -13,6 +13,8 @@ from test_generate import LAYER_STATS, STATS, make_models, write_audio  # noqa: 
 from bsmaker.data.layer_stats import write_layer_stats
 from bsmaker.engine.server import EngineConfig, EngineServer
 from bsmaker.engine.youtube import YouTubeItem
+from bsmaker.formats.layer_tokens import SUPPORTED_ENVIRONMENTS
+from bsmaker.looks import PALETTES, resolve_look, song_key
 from bsmaker.models.common import save_checkpoint
 
 
@@ -51,6 +53,10 @@ def test_engine_info_and_shutdown(tmp_path: Path) -> None:
     assert info["data"]["has_layer_models"] is False
     assert "DefaultEnvironment" in info["data"]["environments"]
     assert "tech" in info["data"]["styles"]
+    palettes = info["data"]["palettes"]
+    assert [p["id"] for p in palettes] == [p.id for p in PALETTES]
+    assert palettes[0] == {"id": "white-black", "label": "White + black",
+                           "left": "#d1d1d6", "right": "#1a1a1f"}
 
 
 def test_engine_generate_progress_result_and_vram_release(tmp_path: Path, monkeypatch) -> None:
@@ -75,6 +81,49 @@ def test_engine_generate_progress_result_and_vram_release(tmp_path: Path, monkey
     assert Path(res["data"]["folder"]).is_dir()
     assert res["data"]["used_rule_lights"] is True
     assert freed == [True]
+
+
+def test_engine_moves_models_back_when_the_card_is_full(tmp_path: Path, monkeypatch) -> None:
+    cfg = _setup_engine_dir(tmp_path)
+    audio = write_audio(tmp_path / "song.wav")
+    import bsmaker.engine.server as S
+    freed = []
+    orig_cpu = S.pipeline_to_cpu
+    monkeypatch.setattr(S, "pipeline_to_cpu", lambda p: (freed.append(True), orig_cpu(p))[1])
+    monkeypatch.setattr(S, "resolve_device", lambda d: "cuda")
+
+    def full(pipeline, device):
+        raise RuntimeError("CUDA out of memory")
+
+    monkeypatch.setattr(S, "pipeline_to_device", full)
+    msgs = _run_cmds(cfg, [
+        {"id": "g1", "cmd": "generate", "audio_path": str(audio), "out_dir": str(tmp_path), "nps": 3.0},
+        {"id": "s1", "cmd": "shutdown"},
+    ])
+    assert next(m for m in msgs if m["id"] == "g1" and m["type"] != "progress")["type"] == "error"
+    assert freed == [True]
+
+
+def test_engine_look_defaults_to_auto_and_rejects_unknown_colors(tmp_path: Path) -> None:
+    cfg = _setup_engine_dir(tmp_path)
+    audio = write_audio(tmp_path / "song.wav")
+    out_dir = tmp_path / "CustomLevels"
+    out_dir.mkdir()
+    base = {"cmd": "generate", "audio_path": str(audio), "out_dir": str(out_dir), "nps": 3.0,
+            "styles": ["tech"], "unique_folder": True}
+    msgs = _run_cmds(cfg, [
+        {"id": "auto", **base},
+        {"id": "plain", **base, "environment": "DefaultEnvironment", "colors": "default"},
+        {"id": "bad", **base, "colors": "nope"},
+        {"id": "s1", "cmd": "shutdown"},
+    ])
+    final = {m["id"]: m for m in msgs if m["type"] != "progress"}
+    env, pal = resolve_look(song_key(audio), "auto", "auto")
+    assert env in SUPPORTED_ENVIRONMENTS
+    assert (final["auto"]["data"]["environment"], final["auto"]["data"]["colors"]) == (env, pal.id)
+    assert final["plain"]["data"]["environment"] == "DefaultEnvironment"
+    assert final["plain"]["data"]["colors"] == "default"
+    assert final["bad"]["type"] == "error" and final["bad"]["code"] == "invalid_args"
 
 
 def test_engine_internal_exception_never_leaks_traceback(tmp_path: Path, monkeypatch) -> None:

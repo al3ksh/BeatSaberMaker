@@ -1,311 +1,207 @@
-import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle,
-  Archive,
   ArrowDown,
   ArrowUp,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  Disc3,
-  Eye,
+  AudioLines,
+  Check,
+  CircleCheck,
+  Download,
   FileText,
-  FolderOpen,
-  Info,
-  ListOrdered,
-  Loader2,
-  PlusCircle,
+  Layers,
+  Music,
   RotateCcw,
-  Trash2,
+  Save,
   X,
-  XCircle,
 } from "lucide-react";
-import {
-  EN,
-  ENVIRONMENT_LABELS_EN,
-  RANK_LABELS_EN,
-  formatErrorEn,
-} from "../i18n/en";
+import { Fragment, useEffect, useRef, useState } from "react";
+import type React from "react";
+import { EN, RANK_LABELS_EN, formatErrorEn } from "../i18n/en";
+import { colorsLabel } from "../lib/mapColors";
+import { DEFAULT_LEVELS } from "../lib/mapConfig";
 import type {
+  ColorPalette,
   GenerateOutput,
+  LibraryEntry,
   MapGenerationConfig,
   QueueItem,
   StageName,
-  StartGenerationRequest,
 } from "../types";
-import { Badge, Button, Card, ProgressBar, cn } from "./ui/primitives";
-import { rankToBadgeVariant } from "./wizard/StepMap";
+import { type BackdropState, useBackdrop } from "./Backdrop";
+import { MapActions, MapFacts, playedMap } from "./MapView";
+import { ArcIcon, BombIcon, NoteIcon, WallIcon } from "./icons";
+import { Facts, Screen, Thumb, mapColors, titleSize, useDensity } from "./layout";
 
-const DOWNLOAD_STAGES: StageName[] = [
-  "downloading",
-  "analyzing",
-  "notes",
-  "layers",
-  "writing",
-];
-const LOCAL_STAGES: StageName[] = ["analyzing", "notes", "layers", "writing"];
-const DEFAULT_PACK_LEVELS = ["Hard", "Expert", "ExpertPlus"];
+const DOWNLOAD_STAGES: StageName[] = ["downloading", "analyzing", "notes", "layers", "writing"];
+const LOCAL_STAGES: StageName[] = DOWNLOAD_STAGES.slice(1);
+const Q = EN.queue;
+const D = EN.wizard.done;
+/** The progress bar is a row of this many blocks. */
+const BLOCKS = 20;
+const STAGE_ICONS: Record<StageName, (props: { className?: string }) => React.ReactNode> = {
+  downloading: Download,
+  analyzing: AudioLines,
+  notes: NoteIcon,
+  layers: WallIcon,
+  writing: Save,
+};
 
 export interface QueuePanelProps {
+  palettes?: ColorPalette[];
   items: QueueItem[];
+  /** Saved maps; only a map that is still among them can be regenerated. */
+  entries?: LibraryEntry[];
   onCancel: (id: string) => void;
   onRetry: (id: string) => void;
   onMove: (id: string, direction: "up" | "down") => void;
   onClearFinished: () => void;
   onPreview?: (folder: string) => void;
+  onRegenerate?: (entry: LibraryEntry, immediate: boolean) => void;
   onGoToCreate?: () => void;
+  onMenu?: (e: React.MouseEvent, item: QueueItem) => void;
 }
 
-function formatSourceLabel(request: StartGenerationRequest): string {
-  if (request.regenerateId || request.sourceType === "cached") {
-    return EN.queue.source.regenerate;
-  }
-  if (request.sourceType === "youtube") {
-    return EN.queue.source.youtube;
-  }
-  return EN.queue.source.file;
-}
+const isActive = (i: QueueItem) => i.status === "downloading" || i.status === "running";
+const finishedTime = (i: QueueItem) => (i.finishedAt ? Date.parse(i.finishedAt) : 0);
 
 function collectInfoNotices(result: GenerateOutput): string[] {
   const notices: string[] = [];
   if (result.warnings.some((w) => /checkpoint|layer_stats/i.test(w))) {
-    notices.push(EN.wizard.done.warnings.missingLayerModels);
+    notices.push(D.warnings.missingLayerModels);
   }
   if (result.used_rule_lights) {
-    notices.push(EN.wizard.done.warnings.ruleLights);
+    notices.push(D.warnings.ruleLights);
   }
   if (!result.grid_steady) {
-    notices.push(EN.wizard.done.warnings.unsteadyGrid);
+    notices.push(D.warnings.unsteadyGrid);
   }
   return notices;
 }
 
-function sortFinishedNewestFirst(items: QueueItem[]): QueueItem[] {
-  return [...items]
-    .map((item, idx) => ({ item, idx }))
-    .sort((a, b) => {
-      const aTime = a.item.finishedAt ? Date.parse(a.item.finishedAt) : 0;
-      const bTime = b.item.finishedAt ? Date.parse(b.item.finishedAt) : 0;
-      if (bTime !== aTime) {
-        return bTime - aTime;
-      }
-      return b.idx - a.idx;
-    })
-    .map(({ item }) => item);
+function levelsLine(config: MapGenerationConfig): string {
+  if (config.nps !== null && config.mode !== "pack") return EN.wizard.map.notesPerSecond(config.nps);
+  return (config.levels ?? DEFAULT_LEVELS).map((r) => RANK_LABELS_EN[r] ?? r).join(", ");
 }
 
-function QueueThumbnail({
-  src,
-  alt,
-  spinning = false,
+function sourceLine(item: QueueItem): string {
+  const { regenerateId, sourceType } = item.request;
+  if (regenerateId || sourceType === "cached") return Q.source.regenerate;
+  return sourceType === "youtube" ? Q.source.youtube : Q.source.file;
+}
+
+/** What each level of a finished map got. */
+function LevelTable({ result }: { result: GenerateOutput }) {
+  const densest = result.levels[result.levels.length - 1];
+  // Older engines count walls and bombs only for the densest level.
+  const count = (own: number | undefined, whole: number, last: boolean) => own ?? (last ? whole : "");
+  return (
+    <table className="made" data-testid="done-levels-table">
+      <thead>
+        <tr>
+          <th>{D.levelLabel}</th>
+          <th>{D.npsLabel}</th>
+          <th aria-label={D.notesLabel} title={D.notesLabel}>
+            <NoteIcon />
+          </th>
+          <th aria-label={D.wallsLabel} title={D.wallsLabel}>
+            <WallIcon />
+          </th>
+          <th aria-label={D.arcsLabel} title={D.arcsLabel}>
+            <ArcIcon />
+          </th>
+          <th aria-label={D.bombsLabel} title={D.bombsLabel}>
+            <BombIcon />
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {result.levels.map((lv) => (
+          <tr key={lv.rank}>
+            <td>{RANK_LABELS_EN[lv.rank] ?? lv.rank}</td>
+            <td>{lv.nps.toFixed(1)}</td>
+            <td>{lv.n_notes}</td>
+            <td>{count(lv.n_walls, result.n_walls, lv === densest)}</td>
+            <td>{lv.n_arcs}</td>
+            <td>{count(lv.n_bombs, result.n_bombs, lv === densest)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function Running({
+  item,
+  stages,
+  stage,
+  onCancel,
 }: {
-  src: string | null;
-  alt: string;
-  spinning?: boolean;
+  item: QueueItem;
+  stages: StageName[];
+  stage: StageName;
+  onCancel: () => void;
 }) {
-  if (src) {
-    return (
-      <img
-        src={src}
-        alt={alt}
-        className="h-11 w-11 rounded-xl object-cover border border-zinc-800 shrink-0"
-      />
-    );
-  }
+  const pct = item.progress?.pct ?? 0;
+  const at = Math.max(0, stages.indexOf(stage));
   return (
-    <div className="h-11 w-11 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-center shrink-0">
-      <Disc3
-        className={cn(
-          "h-5 w-5",
-          spinning
-            ? "text-blue-400/80 animate-spin [animation-duration:6s]"
-            : "text-zinc-500",
-        )}
-      />
-    </div>
-  );
-}
-
-function ConfigSummaryBadges({ config }: { config: MapGenerationConfig }) {
-  const levels =
-    config.mode === "pack"
-      ? (config.levels ?? DEFAULT_PACK_LEVELS)
-      : config.nps !== null
-        ? []
-        : (config.levels ?? []);
-  const nps = config.mode === "pack" ? null : config.nps;
-
-  return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <Badge variant="neutral">
-        {config.mode === "pack" ? EN.queue.mode.pack : EN.queue.mode.custom}
-      </Badge>
-      {nps !== null ? (
-        <Badge variant="blue">{nps.toFixed(1)} NPS</Badge>
-      ) : (
-        levels.map((rank) => (
-          <Badge key={rank} variant={rankToBadgeVariant(rank)}>
-            {RANK_LABELS_EN[rank] ?? rank}
-          </Badge>
-        ))
-      )}
-    </div>
-  );
-}
-
-function QueueDoneDetails({ result }: { result: GenerateOutput }) {
-  // Walls/bombs differ per difficulty; older engines only report the densest level's counts.
-  const perLevelDecor =
-    result.levels.length > 1 &&
-    result.levels.every(
-      (lv) => typeof lv.n_walls === "number" && typeof lv.n_bombs === "number",
-    );
-  const infoNotices = collectInfoNotices(result);
-
-  return (
-    <div className="pt-3 mt-3 border-t border-zinc-800/80 space-y-3">
-      {perLevelDecor ? (
-        <div className="rounded-xl bg-zinc-950/70 border border-zinc-800/80 overflow-hidden">
-          <table className="w-full text-sm" data-testid="done-levels-table">
-            <thead>
-              <tr className="text-[11px] text-zinc-500 border-b border-zinc-800/80">
-                <th className="text-left font-normal px-3 py-1.5">
-                  {EN.wizard.done.levelLabel}
-                </th>
-                <th className="text-right font-normal px-3 py-1.5">
-                  {EN.wizard.done.notesLabel}
-                </th>
-                <th className="text-right font-normal px-3 py-1.5">
-                  {EN.wizard.done.npsLabel}
-                </th>
-                <th className="text-right font-normal px-3 py-1.5">
-                  {EN.wizard.done.wallsLabel}
-                </th>
-                <th className="text-right font-normal px-3 py-1.5">
-                  {EN.wizard.done.bombsLabel}
-                </th>
-              </tr>
-            </thead>
-            <tbody className="font-mono text-zinc-100">
-              {result.levels.map((lv) => (
-                <tr
-                  key={lv.rank}
-                  className="border-t border-zinc-800/50 first:border-t-0"
-                >
-                  <td className="px-3 py-1.5 font-sans">
-                    <Badge variant={rankToBadgeVariant(lv.rank)}>
-                      {RANK_LABELS_EN[lv.rank] ?? lv.rank}
-                    </Badge>
-                  </td>
-                  <td className="text-right px-3 py-1.5">{lv.n_notes}</td>
-                  <td className="text-right px-3 py-1.5">{lv.nps.toFixed(1)}</td>
-                  <td className="text-right px-3 py-1.5">{lv.n_walls}</td>
-                  <td className="text-right px-3 py-1.5">{lv.n_bombs}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <div className="flex flex-wrap gap-2">
-          {result.levels.map((lv) => (
-            <Badge key={lv.rank} variant={rankToBadgeVariant(lv.rank)}>
-              {RANK_LABELS_EN[lv.rank] ?? lv.rank}: {lv.n_notes} (
-              {lv.nps.toFixed(1)} NPS)
-            </Badge>
-          ))}
-        </div>
-      )}
-
+    <>
+      <p className="num">
+        {pct}
+        <sup>%</sup>
+      </p>
+      <h2 style={{ fontSize: titleSize(item.request.title) }}>{item.request.title}</h2>
       <div
-        className={
-          perLevelDecor
-            ? "grid grid-cols-3 gap-2.5"
-            : "grid grid-cols-2 sm:grid-cols-5 gap-2.5"
-        }
+        className="blocks"
+        role="progressbar"
+        aria-label={Q.stages[stage]}
+        aria-valuenow={pct}
+        aria-valuemin={0}
+        aria-valuemax={100}
       >
-        <div className="rounded-xl bg-zinc-950/70 border border-zinc-800/80 px-3 py-2">
-          <div className="text-[11px] text-zinc-500">
-            {EN.wizard.done.bpmLabel}
-          </div>
-          <div className="text-sm font-semibold font-mono text-zinc-100">
-            {Math.round(result.bpm)}
-          </div>
-        </div>
-        {!perLevelDecor && (
-          <>
-            <div className="rounded-xl bg-zinc-950/70 border border-zinc-800/80 px-3 py-2">
-              <div className="text-[11px] text-zinc-500">
-                {EN.wizard.done.wallsLabel}
-              </div>
-              <div className="text-sm font-semibold font-mono text-zinc-100">
-                {result.n_walls}
-              </div>
-            </div>
-            <div className="rounded-xl bg-zinc-950/70 border border-zinc-800/80 px-3 py-2">
-              <div className="text-[11px] text-zinc-500">
-                {EN.wizard.done.bombsLabel}
-              </div>
-              <div className="text-sm font-semibold font-mono text-zinc-100">
-                {result.n_bombs}
-              </div>
-            </div>
-          </>
-        )}
-        <div className="rounded-xl bg-zinc-950/70 border border-zinc-800/80 px-3 py-2">
-          <div className="text-[11px] text-zinc-500">
-            {EN.wizard.done.lightsLabel}
-          </div>
-          <div className="text-sm font-semibold font-mono text-zinc-100">
-            {result.n_lights}
-          </div>
-        </div>
-        <div
-          className={cn(
-            "rounded-xl bg-zinc-950/70 border border-zinc-800/80 px-3 py-2 min-w-0",
-            !perLevelDecor && "col-span-2 sm:col-span-1",
-          )}
-        >
-          <div className="text-[11px] text-zinc-500">
-            {EN.wizard.map.environmentLabel}
-          </div>
-          <div className="text-xs font-medium text-zinc-200 truncate mt-0.5">
-            {ENVIRONMENT_LABELS_EN[result.environment] ?? result.environment}
-          </div>
-        </div>
+        {Array.from({ length: BLOCKS }, (_, i) => (
+          <i key={i} className={pct >= ((i + 1) * 100) / BLOCKS ? "on" : undefined} />
+        ))}
       </div>
-
-      {infoNotices.length > 0 && (
-        <div className="rounded-xl bg-blue-500/10 border border-blue-500/25 p-3.5 space-y-1">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-blue-300">
-            <Info className="h-3.5 w-3.5" />
-            <span>{EN.wizard.done.warningsTitle}</span>
-          </div>
-          {infoNotices.map((notice) => (
-            <p key={notice} className="text-xs text-blue-200/90">
-              {notice}
-            </p>
-          ))}
-        </div>
-      )}
-    </div>
+      <ol className="steps">
+        {stages.map((name, i) => {
+          const Icon = i < at ? Check : STAGE_ICONS[name];
+          return (
+            <li
+              key={name}
+              data-testid={`stage-step-${name}`}
+              className={i < at ? "done" : i === at ? "on" : undefined}
+            >
+              {/* A new key: the tick pops in where the icon was. */}
+              <Icon key={i < at ? "done" : "icon"} />
+              <span>{Q.steps[name]}</span>
+            </li>
+          );
+        })}
+      </ol>
+      <div className="go">
+        <button type="button" className="btn" disabled={Boolean(item.cancelling)} onClick={onCancel}>
+          <X />
+          {item.cancelling ? Q.cancelling : EN.common.cancel}
+        </button>
+        <small>{Q.stages[stage]}</small>
+      </div>
+    </>
   );
 }
 
-/**
- * Full queue management view grouped into Now Running, Up Next, and Finished.
- */
+/** The queue: what runs now, what waits and what is done, with the chosen one beside the panel. */
 export function QueuePanel({
   items,
+  entries,
+  palettes,
   onCancel,
   onRetry,
   onMove,
   onClearFinished,
   onPreview,
+  onRegenerate,
   onGoToCreate,
+  onMenu,
 }: QueuePanelProps) {
-  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
-  const [exportNotes, setExportNotes] = useState<Record<string, string>>({});
+  const [pickedId, setPickedId] = useState<string | null>(null);
   const [coverUrls, setCoverUrls] = useState<Record<string, string>>({});
   const mountedRef = useRef(true);
   const attemptedCoverKeysRef = useRef<Set<string>>(new Set());
@@ -354,424 +250,258 @@ export function QueuePanel({
     });
   }, [items]);
 
-  const activeItem = useMemo(
-    () =>
-      items.find(
-        (item) => item.status === "downloading" || item.status === "running",
-      ) ?? null,
-    [items],
-  );
+  const active = items.find(isActive) ?? null;
+  const waiting = items.filter((i) => i.status === "waiting");
+  const finished = items
+    .filter((i) => !isActive(i) && i.status !== "waiting")
+    .map((item, idx) => ({ item, idx }))
+    .sort((a, b) => finishedTime(b.item) - finishedTime(a.item) || b.idx - a.idx)
+    .map(({ item }) => item);
 
-  const waitingItems = useMemo(
-    () => items.filter((item) => item.status === "waiting"),
-    [items],
-  );
+  const selected =
+    items.find((i) => i.id === pickedId) ?? active ?? finished[0] ?? waiting[0] ?? null;
+  // Following the running map is the default, so choosing it keeps following.
+  const select = (item: QueueItem) => setPickedId(item === active ? null : item.id);
+  const cover = (item: QueueItem) => item.thumbnailUrl ?? coverUrls[item.id] ?? null;
 
-  const finishedItems = useMemo(
-    () =>
-      sortFinishedNewestFirst(
-        items.filter(
-          (item) =>
-            item.status === "done" ||
-            item.status === "failed" ||
-            item.status === "cancelled",
-        ),
-      ),
-    [items],
-  );
+  const stages = active?.request.sourceType === "youtube" ? DOWNLOAD_STAGES : LOCAL_STAGES;
+  const stage: StageName =
+    active?.progress?.stage ?? (active?.status === "downloading" ? "downloading" : "analyzing");
 
-  function toggleExpanded(id: string) {
-    setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  const result = selected?.status === "done" ? selected.result : null;
+  const density = useDensity(result?.folder);
+  const colors = mapColors(density, result?.colors ?? selected?.request.config.colors, palettes);
+  let backdrop: BackdropState | "same" = "same";
+  if (selected && result) {
+    backdrop = playedMap(density, colors, result.bpm, result.environment, cover(selected));
+  } else if (selected) {
+    backdrop = { cover: cover(selected), colors, dark: selected === active ? 0.3 : 0.45 };
   }
+  useBackdrop(true, backdrop);
 
-  async function handleExportZip(id: string, result: GenerateOutput) {
-    setExportNotes((prev) => {
-      if (!prev[id]) return prev;
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
-    try {
-      await window.bsm.exportMapZip(result.folder, result.title);
-      setExportNotes((prev) => ({ ...prev, [id]: EN.library.exportedSuccess }));
-    } catch {
-      // Cancelled save dialog or error handled silently.
-    }
-  }
-
-  if (items.length === 0) {
+  function row(item: QueueItem, right: React.ReactNode, finishedRow = false) {
+    const title = item.result?.title || item.request.title;
     return (
-      <div className="flex-1 min-h-0 flex flex-col justify-center">
-        <Card className="w-full max-w-lg mx-auto p-8 text-center space-y-4">
-          <div className="mx-auto h-12 w-12 rounded-2xl bg-zinc-950 border border-zinc-800 flex items-center justify-center">
-            <ListOrdered className="h-6 w-6 text-zinc-400" />
-          </div>
-          <div className="space-y-1">
-            <h2 className="text-lg font-semibold text-zinc-100">
-              {EN.queue.emptyTitle}
-            </h2>
-            <p className="text-sm text-zinc-400">{EN.queue.emptyDesc}</p>
-          </div>
-          {onGoToCreate && (
-            <div className="pt-1">
-              <Button variant="primary" onClick={onGoToCreate}>
-                <PlusCircle className="h-4 w-4" />
-                {EN.queue.newMap}
-              </Button>
-            </div>
+      <button
+        key={item.id}
+        type="button"
+        className="row"
+        aria-pressed={item === selected}
+        onClick={() => select(item)}
+        onContextMenu={(e) => onMenu?.(e, item)}
+      >
+        <Thumb src={cover(item)} alt={title} colors={mapColors(null, item.result?.colors ?? item.request.config.colors, palettes)} />
+        <span>
+          <b data-testid={finishedRow ? "queue-finished-title" : undefined}>{title}</b>
+          <small>{item.result?.artist || item.request.artist || EN.common.unknownArtist}</small>
+        </span>
+        <span>{right}</span>
+      </button>
+    );
+  }
+
+  function finishedMark(item: QueueItem) {
+    if (item.status === "done") return <CircleCheck className="ok" aria-label={Q.status.done} />;
+    return (
+      <small className={item.status === "failed" ? "bad" : undefined}>{Q.status[item.status]}</small>
+    );
+  }
+
+  function finishedMap(item: QueueItem, made: GenerateOutput) {
+    const title = made.title || item.request.title;
+    const entry = entries?.find((e) => e.id === item.entry?.id);
+    return (
+      <>
+        <p className="over">
+          <i className="dot" />
+          {Q.ready}
+        </p>
+        <h2 style={{ fontSize: titleSize(title) }}>{title}</h2>
+        <MapFacts
+          bpm={made.bpm}
+          environment={made.environment}
+          colors={colors}
+          colorsText={made.colors && colorsLabel(made.colors, palettes)}
+          density={density}
+        />
+        <LevelTable result={made} />
+        {collectInfoNotices(made).map((notice) => (
+          <p key={notice} className="hint">
+            {notice}
+          </p>
+        ))}
+        <MapActions
+          key={made.folder}
+          wide
+          folder={made.folder}
+          title={title}
+          onPreview={onPreview}
+          onRegenerate={
+            entry && onRegenerate ? (immediate) => onRegenerate(entry, immediate) : undefined
+          }
+        />
+      </>
+    );
+  }
+
+  function otherItem(item: QueueItem) {
+    const place = waiting.indexOf(item);
+    const errorCode = item.errorCode ?? "internal";
+    const wait = item.status === "waiting";
+    return (
+      <>
+        <p className="over">{Q.status[item.status]}</p>
+        <h2 style={{ fontSize: titleSize(item.request.title) }}>{item.request.title}</h2>
+        {item.status === "failed" ? (
+          <p className="hint error">{formatErrorEn(errorCode)}</p>
+        ) : (
+          <Facts>
+            <span>
+              <Music />
+              {sourceLine(item)}
+            </span>
+            <span>
+              <Layers />
+              {levelsLine(item.request.config)}
+            </span>
+          </Facts>
+        )}
+        <div className="go">
+          {wait && waiting.length > 1 && (
+            <>
+              <button
+                type="button"
+                className="btn"
+                disabled={place === 0}
+                onClick={() => onMove(item.id, "up")}
+              >
+                <ArrowUp />
+                {Q.moveUp}
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={place === waiting.length - 1}
+                onClick={() => onMove(item.id, "down")}
+              >
+                <ArrowDown />
+                {Q.moveDown}
+              </button>
+            </>
           )}
-        </Card>
-      </div>
+          {wait && <small>{active || place > 0 ? Q.startsLater : Q.startsReady}</small>}
+          {!wait && (
+            <button type="button" className="btn pri" onClick={() => onRetry(item.id)}>
+              <RotateCcw />
+              {Q.retry}
+            </button>
+          )}
+          {item.status === "failed" && errorCode === "internal" && (
+            <button type="button" className="btn" onClick={() => window.bsm.openLogs()}>
+              <FileText />
+              {EN.settings.openLogs}
+            </button>
+          )}
+        </div>
+      </>
+    );
+  }
+
+  if (!selected) {
+    return (
+      <Screen
+        panel={
+          <>
+            <h1>{Q.title}</h1>
+            <p className="dim">{Q.emptyDesc}</p>
+          </>
+        }
+      >
+        <h2 style={{ fontSize: titleSize(Q.empty) }}>{Q.empty}</h2>
+        {onGoToCreate && (
+          <div className="go">
+            <button type="button" className="btn pri" onClick={onGoToCreate}>
+              <NoteIcon />
+              {Q.newMap}
+            </button>
+          </div>
+        )}
+      </Screen>
     );
   }
 
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-6">
-      {activeItem && (
-        <section data-testid="queue-section-now" className="space-y-2.5">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-            {EN.queue.sections.nowRunning}
-          </h2>
-          {(() => {
-            const stages =
-              activeItem.request.sourceType === "youtube"
-                ? DOWNLOAD_STAGES
-                : LOCAL_STAGES;
-            const currentStage: StageName =
-              activeItem.progress?.stage ??
-              (activeItem.status === "downloading" ? "downloading" : "analyzing");
-            const stageIdx = Math.max(0, stages.indexOf(currentStage));
-            const pct = activeItem.progress?.pct ?? 0;
-            const thumb = activeItem.thumbnailUrl ?? coverUrls[activeItem.id] ?? null;
-
-            return (
-              <Card className="p-4 sm:p-5 space-y-4 border-blue-500/30">
-                <div className="flex items-start justify-between gap-4">
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <QueueThumbnail
-                      src={thumb}
-                      alt={activeItem.request.title}
-                      spinning
-                    />
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-base font-semibold text-zinc-100 truncate">
-                          {activeItem.request.title}
-                        </h3>
-                        <Badge variant="blue">
-                          {activeItem.status === "downloading"
-                            ? EN.queue.status.downloading
-                            : EN.queue.status.running}
-                        </Badge>
-                      </div>
-                      <p className="text-xs text-zinc-400 truncate">
-                        {activeItem.request.artist || EN.common.unknownArtist}
-                      </p>
-                      <ConfigSummaryBadges config={activeItem.request.config} />
-                    </div>
-                  </div>
-
-                  <div className="text-right shrink-0 space-y-0.5">
-                    <div className="font-mono text-lg font-semibold tabular-nums text-zinc-100">
-                      {pct}%
-                    </div>
-                    <div className="text-xs text-zinc-400">
-                      {EN.queue.stages[currentStage]}
-                    </div>
-                  </div>
+    <Screen
+      panel={
+        <>
+          <h1>{Q.title}</h1>
+          <div className="scroll">
+            {active && (
+              <section data-testid="queue-section-now">
+                <div className="list">
+                  {row(
+                    active,
+                    active === selected ? (
+                      <span className="eq" aria-hidden="true">
+                        <i />
+                        <i />
+                        <i />
+                        <i />
+                      </span>
+                    ) : (
+                      <small>{active.progress?.pct ?? 0}%</small>
+                    ),
+                  )}
                 </div>
-
-                <ProgressBar pct={pct} />
-
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-3">
-                    {stages.map((st, idx) => {
-                      const done = idx < stageIdx;
-                      const active = idx === stageIdx;
-                      return (
-                        <div
-                          key={st}
-                          data-testid={`stage-step-${st}`}
-                          className={cn(
-                            "flex items-center gap-1.5 text-xs",
-                            active
-                              ? "text-blue-300 font-medium"
-                              : done
-                                ? "text-emerald-400"
-                                : "text-zinc-500",
-                          )}
-                        >
-                          {done ? (
-                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                          ) : active ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-                          ) : (
-                            <span className="h-2 w-2 rounded-full bg-zinc-700 mx-0.5 shrink-0" />
-                          )}
-                          <span>{EN.queue.stageShort[st]}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <Button
-                    variant="danger"
-                    size="sm"
-                    disabled={Boolean(activeItem.cancelling)}
-                    onClick={() => onCancel(activeItem.id)}
-                  >
-                    <X className="h-3.5 w-3.5" />
-                    {activeItem.cancelling
-                      ? EN.queue.cancelling
-                      : EN.common.cancel}
-                  </Button>
-                </div>
-              </Card>
-            );
-          })()}
-        </section>
-      )}
-
-      {waitingItems.length > 0 && (
-        <section data-testid="queue-section-next" className="space-y-2.5">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-            {EN.queue.sections.upNext} ({waitingItems.length})
-          </h2>
-          <Card className="divide-y divide-zinc-800/80 overflow-hidden">
-            {waitingItems.map((item, idx) => {
-              const thumb = item.thumbnailUrl ?? coverUrls[item.id] ?? null;
-              return (
-                <div
-                  key={item.id}
-                  className="px-4 py-3 flex items-center justify-between gap-3"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="text-xs font-mono text-zinc-500 w-6 shrink-0">
-                      #{idx + 1}
-                    </span>
-                    <QueueThumbnail src={thumb} alt={item.request.title} />
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-medium text-zinc-100 truncate">
-                          {item.request.title}
-                        </span>
-                        <Badge variant="sky">
-                          {formatSourceLabel(item.request)}
-                        </Badge>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
-                        <span className="truncate">
-                          {item.request.artist || EN.common.unknownArtist}
-                        </span>
-                        <ConfigSummaryBadges config={item.request.config} />
-                      </div>
+              </section>
+            )}
+            {waiting.length > 0 && (
+              <section data-testid="queue-section-next">
+                <h2>{Q.sections.upNext}</h2>
+                <div className="list">
+                  {waiting.map((item) => (
+                    <div key={item.id} className="line">
+                      {row(item, null)}
+                      <button
+                        type="button"
+                        className="mini"
+                        aria-label={`${Q.remove} ${item.request.title}`}
+                        title={Q.remove}
+                        onClick={() => onCancel(item.id)}
+                      >
+                        <X />
+                      </button>
                     </div>
-                  </div>
-
-                  <div className="flex items-center gap-1 shrink-0">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label={EN.queue.moveUp}
-                      disabled={idx === 0}
-                      onClick={() => onMove(item.id, "up")}
-                    >
-                      <ArrowUp className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label={EN.queue.moveDown}
-                      disabled={idx === waitingItems.length - 1}
-                      onClick={() => onMove(item.id, "down")}
-                    >
-                      <ArrowDown className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label={EN.common.cancel}
-                      onClick={() => onCancel(item.id)}
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
+                  ))}
                 </div>
-              );
-            })}
-          </Card>
-        </section>
-      )}
-
-      {finishedItems.length > 0 && (
-        <section data-testid="queue-section-finished" className="space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              {EN.queue.sections.finished} ({finishedItems.length})
-            </h2>
-            <Button variant="ghost" size="sm" onClick={onClearFinished}>
-              <Trash2 className="h-3.5 w-3.5" />
-              {EN.queue.clearFinished}
-            </Button>
+              </section>
+            )}
+            {finished.length > 0 && (
+              <section data-testid="queue-section-finished">
+                <h2>
+                  {Q.sections.finished}
+                  <button type="button" className="quiet" onClick={onClearFinished}>
+                    {Q.clearFinished}
+                  </button>
+                </h2>
+                <div className="list">
+                  {finished.map((item) => row(item, finishedMark(item), true))}
+                </div>
+              </section>
+            )}
           </div>
-
-          <Card className="divide-y divide-zinc-800/80 overflow-hidden">
-            {finishedItems.map((item) => {
-              const title = item.result?.title || item.request.title;
-              const artist =
-                item.result?.artist ||
-                item.request.artist ||
-                EN.common.unknownArtist;
-              const thumb = item.thumbnailUrl ?? coverUrls[item.id] ?? null;
-              const expanded = Boolean(expandedIds[item.id]);
-              const errorCode = item.errorCode ?? "internal";
-
-              return (
-                <div key={item.id} className="px-4 py-3.5 space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <QueueThumbnail src={thumb} alt={title} />
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span
-                            data-testid="queue-finished-title"
-                            className="text-sm font-medium text-zinc-100 truncate"
-                          >
-                            {title}
-                          </span>
-                          {item.status === "done" && (
-                            <Badge variant="emerald">
-                              <CheckCircle2 className="h-3 w-3" />
-                              {EN.queue.status.done}
-                            </Badge>
-                          )}
-                          {item.status === "failed" && (
-                            <Badge variant="red">
-                              <AlertTriangle className="h-3 w-3" />
-                              {EN.queue.status.failed}
-                            </Badge>
-                          )}
-                          {item.status === "cancelled" && (
-                            <Badge variant="neutral">
-                              <XCircle className="h-3 w-3" />
-                              {EN.queue.status.cancelled}
-                            </Badge>
-                          )}
-                        </div>
-                        <p className="text-xs text-zinc-400 truncate">
-                          {artist}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                      {item.status === "done" && item.result && (
-                        <>
-                          {onPreview && (
-                            <Button
-                              variant="primary"
-                              size="sm"
-                              onClick={() => onPreview(item.result!.folder)}
-                            >
-                              <Eye className="h-3.5 w-3.5" />
-                              {EN.wizard.done.preview}
-                            </Button>
-                          )}
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() =>
-                              window.bsm.openPath(item.result!.folder)
-                            }
-                          >
-                            <FolderOpen className="h-3.5 w-3.5" />
-                            {EN.wizard.done.openFolder}
-                          </Button>
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() =>
-                              void handleExportZip(item.id, item.result!)
-                            }
-                          >
-                            <Archive className="h-3.5 w-3.5" />
-                            {EN.wizard.done.exportZip}
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            aria-expanded={expanded}
-                            onClick={() => toggleExpanded(item.id)}
-                          >
-                            {expanded ? (
-                              <ChevronUp className="h-3.5 w-3.5" />
-                            ) : (
-                              <ChevronDown className="h-3.5 w-3.5" />
-                            )}
-                            {expanded
-                              ? EN.queue.hideDetails
-                              : EN.queue.details}
-                          </Button>
-                        </>
-                      )}
-
-                      {item.status === "failed" && (
-                        <>
-                          {errorCode === "internal" && (
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              onClick={() => window.bsm.openLogs()}
-                            >
-                              <FileText className="h-3.5 w-3.5" />
-                              {EN.settings.openLogs}
-                            </Button>
-                          )}
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => onRetry(item.id)}
-                          >
-                            <RotateCcw className="h-3.5 w-3.5" />
-                            {EN.queue.retry}
-                          </Button>
-                        </>
-                      )}
-
-                      {item.status === "cancelled" && (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => onRetry(item.id)}
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" />
-                          {EN.queue.retry}
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-
-                  {item.status === "failed" && (
-                    <p className="text-xs text-red-300 pl-14">
-                      {formatErrorEn(errorCode)}
-                    </p>
-                  )}
-
-                  {exportNotes[item.id] && (
-                    <p className="text-xs text-emerald-400 pl-14">
-                      {exportNotes[item.id]}
-                    </p>
-                  )}
-
-                  {item.status === "done" && item.result && expanded && (
-                    <QueueDoneDetails result={item.result} />
-                  )}
-                </div>
-              );
-            })}
-          </Card>
-        </section>
-      )}
-    </div>
+        </>
+      }
+    >
+      <Fragment key={`${selected.id}${selected.status}`}>
+        {selected === active ? (
+          <Running item={active} stages={stages} stage={stage} onCancel={() => onCancel(active.id)} />
+        ) : result ? (
+          finishedMap(selected, result)
+        ) : (
+          otherItem(selected)
+        )}
+      </Fragment>
+    </Screen>
   );
 }

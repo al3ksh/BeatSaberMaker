@@ -74,6 +74,13 @@ def test_v3_layers(tmp_path):
     assert lay.group_lighting and lay.dropped == 0
 
 
+def test_v3_arc_multipliers_default_to_zero(tmp_path):
+    arc = {"b": 1, "c": 0, "x": 0, "y": 0, "d": 1, "tb": 2, "tx": 0, "ty": 0, "tc": 1, "tmu": 0.5}
+    lay = read_map(_write(tmp_path, _v3_info(), dict(V3, sliders=[arc])),
+                   layers=True).difficulties[0].layers
+    assert (lay.arcs[0].mu, lay.arcs[0].tmu) == (0.0, 0.5)
+
+
 def test_tempo_map_times(tmp_path):
     diff = dict(V3, bpmEvents=[{"b": 0, "m": 120}, {"b": 4, "m": 60}],
                 obstacles=[{"b": 3, "x": 0, "y": 0, "d": 3, "w": 1, "h": 3}],

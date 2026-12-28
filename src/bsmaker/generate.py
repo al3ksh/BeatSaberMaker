@@ -9,25 +9,32 @@ from pathlib import Path
 import numpy as np
 
 from bsmaker.audio.bar_similarity import BarRepeats, bar_repeats
-from bsmaker.audio.beats import Grid, align_grid, audible_span, detect_grid, gate_audible, onset_envelope, snap_times, to_beats
+from bsmaker.audio.beats import Grid, align_grid, audible_span, detect_grid, gate_audible, onset_envelope, silent_pauses, snap_times, to_beats
 from bsmaker.audio.decode import SAMPLE_RATE, decode_mono
 from bsmaker.audio.follow import Warp, follow_beat, settle
 from bsmaker.audio.mel import log_mel
 from bsmaker.data.stats import lookup
+from bsmaker.dodges import add_dodges
 from bsmaker.errors import GenerateCancelled
 from bsmaker.flow_rules import FlowReport, apply_flow, final_flow_ok
 from bsmaker.formats.events import to_events
 from bsmaker.formats.layer_tokens import SUPPORTED_ENVIRONMENTS
-from bsmaker.formats.model import Arc, Bomb, Chain, Layers, Note, Obstacle
+from bsmaker.formats.model import Arc, ArtWall, Bomb, Chain, Layers, Note, Obstacle
 from bsmaker.formats.writer import LevelData, write_map_multi
+from bsmaker.grouplights import build_group_lights, retime
 from bsmaker.layers_generate import LayerModels, generate_decor, generate_lights
-from bsmaker.models.ornaments.sample import OrnamentReport, sample_ornaments
+from bsmaker.looks import parse_colors, resolve_look, song_key
+from bsmaker.models.ornaments.sample import OrnamentReport, sample_ornaments, soften_arcs
 from bsmaker.models.pattern.sample import LoadedPattern, SampleReport, sample_notes
 from bsmaker.models.timing.decode import LoadedTiming, TimingCurve, predict_events
+from bsmaker.motifs import add_motifs
 from bsmaker.phrase import plan_rhythm
 from bsmaker.playability.checker import Report, check, exact_events
 from bsmaker.playability.config import PlayabilityConfig
-from bsmaker.playability.layers import check_layers
+from bsmaker.playability.layers import (NoteIndex, bomb_mask_ok, bomb_on_arc, chain_ok, check_layers,
+                                        ornament_points, wall_ok, wall_on_ornament)
+from bsmaker.shows import Show, add_shows
+from bsmaker.wallart import add_outer_walls, add_wall_art
 
 MIN_AUDIO_S = 30.0
 MIN_EVENTS = 20
@@ -104,6 +111,7 @@ class GenerateResult:
     environment: str = "DefaultEnvironment"
     decor_report: dict | None = None
     lights_report: dict | None = None
+    colors: str = "default"
 
 
 @dataclass
@@ -125,6 +133,8 @@ class _BuiltLevel:
     bombs: list[Bomb] = field(default_factory=list)
     decor_report: dict = field(default_factory=dict)
     flow_report: FlowReport | None = None
+    dodges: Sequence[Show] = ()
+    art: list[ArtWall] = field(default_factory=list)
 
 
 def _merge_decor_reports(reps: list[dict]) -> dict:
@@ -162,11 +172,16 @@ def parse_levels(levels: Sequence[str] | str) -> tuple[str, ...]:
 
 
 def parse_environment(name: str) -> str:
-    """Resolve a case-insensitive short environment name (without 'Environment') to Info name."""
+    """Resolve a case-insensitive short environment name (without 'Environment') to Info name.
+
+    'auto' stays 'auto'.
+    """
+    if name.strip().lower() == "auto":
+        return "auto"
     env = _ENV_BY_SHORT.get(name.strip().lower())
     if env is None:
         short_names = ", ".join(e.removesuffix("Environment") for e in SUPPORTED_ENVIRONMENTS)
-        raise ValueError(f"unknown environment {name!r}; expected one of {short_names}")
+        raise ValueError(f"unknown environment {name!r}; expected one of auto, {short_names}")
     return env
 
 
@@ -220,15 +235,20 @@ def base_half_jump_beats(bpm: float, njs: float) -> float:
     return hjd
 
 
+def reaction_time(nps: float) -> float:
+    """Human-median seconds from a note's spawn to its hit, for this density."""
+    i = int(np.clip(np.searchsorted(REACTION_NPS_EDGES, nps, side="right") - 1,
+                    0, len(REACTION_S_BY_BIN) - 1))
+    return REACTION_S_BY_BIN[i]
+
+
 def reaction_offset(nps: float, njs: float, bpm: float) -> float:
     """Start-beat offset giving the human-median reaction time for this density.
 
     An offset in beats means a different time at every BPM, and the detected BPM is often half
     the real one, so the offset is solved from a reaction time in seconds instead.
     """
-    i = int(np.clip(np.searchsorted(REACTION_NPS_EDGES, nps, side="right") - 1,
-                    0, len(REACTION_S_BY_BIN) - 1))
-    wanted = REACTION_S_BY_BIN[i] / (60.0 / bpm)
+    wanted = reaction_time(nps) / (60.0 / bpm)
     base = base_half_jump_beats(bpm, njs)
     return round(max(wanted, MIN_HALF_JUMP_BEATS) - base, 3)
 
@@ -258,6 +278,7 @@ def _generate_level_notes(
     *,
     repeats: BarRepeats | None = None,
     audible: tuple[float, float] | None = None,
+    pauses: Sequence[tuple[float, float]] = (),
     duration_s: float = 0.0,
     is_cancelled: CancelCheck | None = None,
     on_progress: Callable[[int, int], None] | None = None,
@@ -285,8 +306,8 @@ def _generate_level_notes(
         round_grid = align_grid(base_grid, events)
         planned = snap_times(events, round_grid)
         planned, hand_rhythm = plan_rhythm(planned, curve_out[-1] if curve_out else None, repeats, round_grid)
-        if audible is not None:  # no notes in the silent lead-in/tail, nor on the last frame (also after bar replays)
-            planned = gate_audible(planned, audible, duration_s)
+        if audible is not None:  # no notes in silence, nor on the last frame (also after bar replays)
+            planned = gate_audible(planned, audible, duration_s, pauses)
             if len(planned) < MIN_EVENTS:
                 raise GenerateError("too few events inside the audible part of the audio")
         notes, report = sample_notes(
@@ -351,11 +372,31 @@ def _to_song_time(lv: _BuiltLevel, warp: Warp, bpm: float) -> None:
                 duration_beats=beat(o.time_s + o.duration_s) - beat(o.time_s))
         for o in lv.obstacles
     ]
+    lv.art = [
+        replace(q, time_s=at(q.time_s), beat=beat(q.time_s),
+                duration_s=at(q.time_s + q.duration_s) - at(q.time_s),
+                duration_beats=beat(q.time_s + q.duration_s) - beat(q.time_s))
+        for q in lv.art
+    ]
     lv.arcs, lv.chains = ([
         replace(a, time_s=at(a.time_s), beat=beat(a.time_s),
                 tail_time_s=at(a.tail_time_s), tail_beat=beat(a.tail_time_s))
         for a in slides
     ] for slides in (lv.arcs, lv.chains))
+    # a tempo change can move objects nearer to each other: a chain to the next note, a bomb to
+    # an arc or a swing, a wall to a note or an ornament
+    idx = NoteIndex(lv.notes)
+    lv.chains = [c for c in lv.chains if chain_ok(c, idx)]
+    lv.bombs = [b for b in lv.bombs if not bomb_on_arc(b, lv.arcs)
+                and bomb_mask_ok(1 << (b.y * 4 + b.x), idx, b.time_s)]
+    points = ornament_points(lv.bombs, lv.arcs, lv.chains)
+    kept = [o for o in lv.obstacles if wall_ok(o, idx) and not wall_on_ornament(o, points)]
+    # a dodge phrase that lost a wall goes as a whole: the sides would no longer alternate
+    for s in lv.dodges:
+        t0, t1 = at(s.start_s) - 1e-6, at(s.end_s) + 1e-6
+        if sum(t0 <= o.time_s <= t1 for o in kept) < sum(t0 <= o.time_s <= t1 for o in lv.obstacles):
+            kept = [o for o in kept if not t0 <= o.time_s <= t1]
+    lv.obstacles = kept
     lv.measured_nps = _measured_nps(lv.notes)
 
 
@@ -382,9 +423,11 @@ def generate_map(
     lights: int = 0,
     flow: int = 0,
     environment: str = "DefaultEnvironment",
+    colors: str = "default",
     layer_models: LayerModels | None = None,
     layer_stats: dict | None = None,
     lights_rules: bool = False,
+    wall_art: bool = False,
     ffmpeg_path: Path | None = None,
     progress: ProgressCallback | None = None,
     is_cancelled: CancelCheck | None = None,
@@ -399,10 +442,11 @@ def generate_map(
         raise ValueError(f"lights must be 0-3, got {lights}")
     if flow not in (0, 1, 2, 3):
         raise ValueError(f"flow must be 0-3, got {flow}")
-    if environment not in SUPPORTED_ENVIRONMENTS:
+    if environment != "auto" and environment not in SUPPORTED_ENVIRONMENTS:
         raise ValueError(
-            f"unsupported environment {environment!r}; expected one of {', '.join(SUPPORTED_ENVIRONMENTS)}"
+            f"unsupported environment {environment!r}; expected one of auto, {', '.join(SUPPORTED_ENVIRONMENTS)}"
         )
+    colors = parse_colors(colors)
 
     if levels is not None:
         ranks = parse_levels(levels)
@@ -431,6 +475,8 @@ def generate_map(
         raise GenerateError(f"audio is shorter than {MIN_AUDIO_S:g} s")
     if float(np.abs(audio).max()) < SILENCE_PEAK:
         raise GenerateError("audio is silent")
+    key = song_key(audio_path) if "auto" in (environment, colors) else ""
+    environment, palette = resolve_look(key, environment, colors)
     base_grid: Grid = detect_grid(audio)
     warp = None
     if not base_grid.steady:
@@ -444,6 +490,7 @@ def generate_map(
     tracker.emit("analyzing", 10)
 
     audible = audible_span(audio)
+    pauses = silent_pauses(audio)
     repeats = (bar_repeats(audio, base_grid.bpm, offset_s=base_grid.offset_s)
                if base_grid.steady and base_grid.bpm > 0 else None)
     onset_env, onset_hop_s = onset_envelope(audio) if flow > 0 else (np.zeros(0, np.float32), 0.0)
@@ -465,7 +512,7 @@ def generate_map(
 
         notes, grid, report, rounds, early_stop, measured = _generate_level_notes(
             mel, base_grid, target_nps, styles, seed, timing, pattern, mask_cfg, device,
-            repeats=repeats, audible=audible, duration_s=duration_s,
+            repeats=repeats, audible=audible, pauses=pauses, duration_s=duration_s,
             is_cancelled=is_cancelled, on_progress=_on_note_progress,
         )
         if flow > 0:
@@ -507,12 +554,51 @@ def generate_map(
     densest = max(built, key=lambda lv: (lv.measured_nps, _RANK_ORDER[lv.rank]))
     for i, lv in enumerate(built):
         _check_cancel(is_cancelled)
-        decor_level = auto_ornaments_level(lv.target_nps) if ornaments is None else ornaments
+        # dense maps get no arcs on their own, but human ones still have some walls
+        decor_level = max(auto_ornaments_level(lv.target_nps), 1) if ornaments is None else ornaments
         lv.obstacles, lv.bombs, lv.decor_report = generate_decor(
             models, mel, lv.notes, lv.target_nps, base_grid.bpm, duration_s,
             decor_level, layer_stats, seed, device, arcs=lv.arcs, chains=lv.chains,
             is_cancelled=is_cancelled,
         )
+        dodged = add_dodges(
+            lv.notes, mel, base_grid.bpm, lv.grid.offset_s, duration_s, decor_level, seed,
+            reaction_time(lv.target_nps), lv.target_nps, arcs=lv.arcs, chains=lv.chains,
+            obstacles=lv.obstacles, bombs=lv.bombs,
+        )
+        lv.obstacles, lv.bombs, lv.dodges = dodged.obstacles, dodged.bombs, dodged.shows
+        shown = add_shows(
+            lv.notes, mel, base_grid.bpm, lv.grid.offset_s, duration_s, decor_level, seed,
+            reaction_time(lv.target_nps), lv.target_nps, styles, arcs=lv.arcs, chains=lv.chains,
+            obstacles=lv.obstacles, bombs=lv.bombs, keep_clear=dodged.shows,
+        )
+        lv.arcs, lv.obstacles, lv.bombs = shown.arcs, shown.obstacles, shown.bombs
+        lv.arcs = soften_arcs(lv.arcs, lv.target_nps, base_grid.bpm)
+        lv.obstacles, motifs = add_motifs(
+            lv.notes, mel, base_grid.bpm, lv.grid.offset_s, duration_s, decor_level, seed,
+            reaction_time(lv.target_nps), lv.target_nps, styles, arcs=lv.arcs, chains=lv.chains,
+            obstacles=lv.obstacles, bombs=lv.bombs, shows=(*dodged.shows, *shown.shows),
+        )
+        looked_at = (*dodged.shows, *shown.shows)
+        n_outer = n_art = 0
+        if decor_level > 0:
+            outer, _ = add_outer_walls(
+                lv.notes, mel, base_grid.bpm, lv.grid.offset_s, duration_s, decor_level, seed,
+                lv.target_nps, styles, obstacles=lv.obstacles, shows=looked_at,
+            )
+            lv.obstacles = sorted([*lv.obstacles, *outer], key=lambda o: (o.time_s, o.x, o.y))
+            n_outer = len(outer)
+        if wall_art:
+            lv.art, _ = add_wall_art(
+                lv.notes, mel, base_grid.bpm, lv.grid.offset_s, duration_s, seed, lv.target_nps,
+                palette, styles, shows=looked_at,
+            )
+            n_art = len(lv.art)
+        kinds = [show.kind for show in shown.shows]
+        lv.decor_report = {**lv.decor_report, **{f"shows_{k}": kinds.count(k)
+                                                 for k in ("arcs", "walls", "bombs")},
+                           "motifs": motifs, "dodges": len(dodged.shows),
+                           "outer_walls": n_outer, "art_walls": n_art}
         tracker.emit("layers", 80 + int(round(6 * (i + 1) / len(built))))
     decor_rep = _merge_decor_reports([lv.decor_report for lv in built])
 
@@ -521,6 +607,10 @@ def generate_map(
         models, mel, densest.notes, densest.target_nps, base_grid.bpm,
         densest.grid.offset_s, duration_s, lights, layer_stats, seed, device,
         use_rules=lights_rules, is_cancelled=is_cancelled,
+    )
+    group_lights = build_group_lights(
+        light_events, densest.notes, environment, bpm=base_grid.bpm, offset_s=densest.grid.offset_s,
+        duration_s=duration_s, level=lights, seed=seed,
     )
 
     for lv in built:
@@ -536,6 +626,9 @@ def generate_map(
         light_events = [replace(e, time_s=float(warp.to_song(e.time_s)),
                                 beat=float(to_beats(warp.to_song(e.time_s), base_grid.bpm)))
                         for e in light_events]
+        if group_lights is not None:
+            group_lights = retime(group_lights, lambda b: float(
+                to_beats(warp.to_song(b * 60.0 / base_grid.bpm), base_grid.bpm)))
     tracker.emit("layers", 92)
 
     warnings: list[str] = list(extra_warnings)
@@ -575,6 +668,7 @@ def generate_map(
         LevelData(
             rank=lv.rank, njs=lv.njs, njs_offset=lv.njs_offset, notes=lv.notes,
             bombs=lv.bombs, obstacles=lv.obstacles, arcs=lv.arcs, chains=lv.chains,
+            art=lv.art,
         )
         for lv in built
     ]
@@ -585,7 +679,7 @@ def generate_map(
             folder, title=name, artist=clean_artist, bpm=base_grid.bpm,
             levels=level_data, lights=light_events, environment=environment,
             audio_src=audio_path, overwrite=overwrite,
-            cover_src=cover_src, ffmpeg_path=ffmpeg_path,
+            cover_src=cover_src, ffmpeg_path=ffmpeg_path, colors=palette, group_lights=group_lights,
         )
     except FileExistsError:
         raise
@@ -619,4 +713,5 @@ def generate_map(
         environment=environment,
         decor_report=decor_rep,
         lights_report=lights_rep,
+        colors=palette.id if palette is not None else "default",
     )

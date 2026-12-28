@@ -37,6 +37,32 @@ export interface ViewerBomb extends TimedObject {
   y: number;
 }
 
+/** One point of a wall animation; `t` runs from 0 to 1 over the wall's jump. */
+export interface WallKeyframe {
+  t: number;
+  v: number[];
+  /** Arrives with easeOutBack; anything else is linear. */
+  back: boolean;
+}
+
+/** The modded look of a wall (Noodle Extensions / Chroma). Sizes are in lane units. */
+export interface WallArt {
+  /** The map's base tempo, for walls with their own jump settings. */
+  bpm: number;
+  coordinates?: [number, number];
+  size?: [number, number];
+  length?: number;
+  rotation?: [number, number, number];
+  /** Linear rgb and alpha. */
+  color?: [number, number, number, number];
+  uninteractable?: boolean;
+  njs?: number;
+  offset?: number;
+  dissolve?: WallKeyframe[];
+  scale?: WallKeyframe[];
+  position?: WallKeyframe[];
+}
+
 export interface ViewerObstacle extends TimedObject {
   beat: number;
   durationBeats: number;
@@ -46,6 +72,7 @@ export interface ViewerObstacle extends TimedObject {
   y: number;
   w: number;
   h: number;
+  art?: WallArt;
 }
 
 export interface ViewerArc extends TimedObject {

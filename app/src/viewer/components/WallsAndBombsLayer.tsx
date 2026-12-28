@@ -2,22 +2,18 @@ import { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { BOMB_RADIUS, gridX, gridY, obstacleBox } from "../geometry";
+import { BOMB_RADIUS, gridX, gridY } from "../geometry";
 import { querySpanWindow, queryWindow } from "../parser";
-import { objectZAtTime } from "../timing";
+import { MOVE_IN_S, approachZ, jumpProgress, jumpY } from "../motion";
 import type { ViewerBomb, ViewerObstacle } from "../types";
-import {
-  computeSpawnFade,
-  computeWallZSpan,
-  cutEffectProgress,
-  isHitObjectVisible,
-  isWallVisible,
-} from "../visibility";
+import { computeSpawnFade, cutEffectProgress, isHitObjectVisible } from "../visibility";
+import { createWallPose, prepareWalls, wallPose, type PreparedWall } from "../walls";
 import { createSoftGlowTexture } from "../textures";
+import type { WallColors } from "../colors";
 
 const MAX_BOMBS = 256;
 const MAX_BOMB_PUFFS = 64;
-const MAX_WALLS = 128;
+const MAX_WALLS = 768;
 const BOMB_PUFF_DURATION_S = 0.16;
 
 function createSpikyBombGeometry(radius: number): THREE.BufferGeometry {
@@ -63,14 +59,16 @@ function createSpikyBombGeometry(radius: number): THREE.BufferGeometry {
 
 const WALL_VERTEX_SHADER = /* glsl */ `
   attribute float aFade;
+  attribute vec3 aColor;
   varying vec3 vBoxPos;
   varying vec3 vBoxSize;
+  varying vec3 vColor;
   varying float vFade;
-  varying vec3 vNormalView;
-  varying vec3 vViewPos;
+  varying float vDist;
 
   void main() {
     vFade = aFade;
+    vColor = aColor;
     vBoxSize = vec3(
       length(instanceMatrix[0].xyz),
       length(instanceMatrix[1].xyz),
@@ -78,54 +76,60 @@ const WALL_VERTEX_SHADER = /* glsl */ `
     );
     vBoxPos = position * vBoxSize;
     vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
-    vViewPos = -mvPosition.xyz;
-    vNormalView = normalize(normalMatrix * mat3(instanceMatrix) * normal);
+    vDist = length(mvPosition.xyz);
     gl_Position = projectionMatrix * mvPosition;
   }
 `;
 
+// A glass box: a hot frame, a soft glow inside it and a faint fill, so notes behind stay readable.
+// Thin walls are bars of light in their own colour.
 const WALL_FRAGMENT_SHADER = /* glsl */ `
-  uniform float uTime;
   varying vec3 vBoxPos;
   varying vec3 vBoxSize;
+  varying vec3 vColor;
   varying float vFade;
-  varying vec3 vNormalView;
-  varying vec3 vViewPos;
+  varying float vDist;
 
   void main() {
-    vec3 halfSize = vBoxSize * 0.5;
-    vec3 d = max(vec3(0.0), halfSize - abs(vBoxPos));
+    vec3 d = max(vec3(0.0), vBoxSize * 0.5 - abs(vBoxPos));
     float minD = min(d.x, min(d.y, d.z));
     float maxD = max(d.x, max(d.y, d.z));
     float midD = d.x + d.y + d.z - minD - maxD;
 
-    // Uniform world-space glowing edge border regardless of wall scale
-    float outerGlow = 1.0 - smoothstep(0.014, 0.052, midD);
-    float innerCore = 1.0 - smoothstep(0.003, 0.016, midD);
+    float thin = min(vBoxSize.x, vBoxSize.y);
+    float bar = 1.0 - smoothstep(0.14, 0.25, thin);
 
-    vec3 viewDir = normalize(vViewPos);
-    float fresnel = pow(1.0 - abs(dot(normalize(vNormalView), viewDir)), 1.5);
-    float shimmer = 0.5 + 0.5 * sin((vBoxPos.z * 2.5 + vBoxPos.y * 2.1) - uTime * 3.2);
+    // the same width in metres on every wall, never thinner than a pixel and a half
+    float px = fwidth(midD);
+    float width = max(0.035 * clamp(thin / 0.25, 0.0, 1.0), px * 1.5);
+    float frame = 1.0 - smoothstep(width, width + px, midD);
+    float glow = exp(-max(midD - width, 0.0) / 0.07) * (1.0 - frame);
 
-    vec3 fillCol = vec3(0.95, 0.09, 0.19);
-    vec3 edgeRed = vec3(2.2, 0.25, 0.42);
-    vec3 edgeWhite = vec3(2.8, 2.35, 2.5);
+    float peak = max(vColor.r, max(vColor.g, vColor.b));
+    vec3 hue = vColor / max(peak, 0.25);
+    // black walls stay black
+    float lit = smoothstep(0.0, 0.2, peak);
+    vec3 hot = mix(hue * 2.2, vec3(1.8), 0.6) * lit;
 
-    float fillAlpha = 0.09 + 0.09 * fresnel + 0.025 * shimmer;
-    vec3 col = mix(fillCol, edgeRed, outerGlow);
-    col = mix(col, edgeWhite, innerCore * 0.85);
+    vec3 col = mix(vColor, hue * 1.3, glow);
+    col = mix(col, hot, frame);
+    float alpha = mix(0.07 + 0.3 * glow, 0.95, frame);
+    col = mix(col, mix(hue * 1.8 * lit, hot, frame * 0.5), bar);
+    alpha = mix(alpha, 0.9, bar);
 
-    float dist = length(vViewPos);
-    float fogFade = 1.0 - smoothstep(20.0, 68.0, dist) * 0.9;
-    float alpha = clamp(max(fillAlpha, outerGlow * 0.92), 0.0, 0.96) * vFade * fogFade;
-
-    gl_FragColor = vec4(col, alpha);
+    float fogFade = 1.0 - smoothstep(20.0, 68.0, vDist) * 0.9;
+    gl_FragColor = vec4(col, alpha * vFade * fogFade);
+    #include <colorspace_fragment>
   }
 `;
+
+const wallEnd = (item: PreparedWall) => item.endTimeS;
 
 export interface WallsAndBombsLayerProps {
   bombs: readonly ViewerBomb[];
   obstacles: readonly ViewerObstacle[];
+  obstacleColor: WallColors;
+  startLayers: ReadonlyMap<object, number>;
   njs: number;
   halfJumpDurationSec: number;
   getTimeS: () => number;
@@ -134,6 +138,8 @@ export interface WallsAndBombsLayerProps {
 export function WallsAndBombsLayer({
   bombs,
   obstacles,
+  obstacleColor,
+  startLayers,
   njs,
   halfJumpDurationSec,
   getTimeS,
@@ -149,13 +155,14 @@ export function WallsAndBombsLayer({
     const g = new THREE.BoxGeometry(1, 1, 1);
     const fades = new Float32Array(MAX_WALLS).fill(1);
     g.setAttribute("aFade", new THREE.InstancedBufferAttribute(fades, 1));
+    const colors = new Float32Array(MAX_WALLS * 3);
+    g.setAttribute("aColor", new THREE.InstancedBufferAttribute(colors, 3));
     return g;
   }, []);
 
   const wallMaterial = useMemo(
     () =>
       new THREE.ShaderMaterial({
-        uniforms: { uTime: { value: 0 } },
         vertexShader: WALL_VERTEX_SHADER,
         fragmentShader: WALL_FRAGMENT_SHADER,
         transparent: true,
@@ -168,6 +175,11 @@ export function WallsAndBombsLayer({
 
   const dummy = useMemo(() => new THREE.Object3D(), []);
   const tmpColor = useMemo(() => new THREE.Color(), []);
+  const pose = useMemo(() => createWallPose(), []);
+  const walls = useMemo(
+    () => prepareWalls(obstacles, njs, halfJumpDurationSec),
+    [obstacles, njs, halfJumpDurationSec],
+  );
 
   useEffect(() => {
     const puffMesh = bombPuffMeshRef.current;
@@ -186,21 +198,26 @@ export function WallsAndBombsLayer({
 
   useFrame(() => {
     const t = getTimeS();
-    wallMaterial.uniforms.uTime.value = t;
+    const lead = halfJumpDurationSec + MOVE_IN_S;
 
     const bombMesh = bombMeshRef.current;
     const puffMesh = bombPuffMeshRef.current;
     if (bombMesh) {
-      const visibleBombs = queryWindow(bombs, t - BOMB_PUFF_DURATION_S, t + halfJumpDurationSec);
+      const visibleBombs = queryWindow(bombs, t - BOMB_PUFF_DURATION_S, t + lead);
       let count = 0;
       let puffCount = 0;
 
       for (let i = 0; i < visibleBombs.length; i += 1) {
         const b = visibleBombs[i];
-        if (isHitObjectVisible(b.timeS, t, halfJumpDurationSec)) {
+        if (isHitObjectVisible(b.timeS, t, lead)) {
           if (count >= MAX_BOMBS) continue;
-          const fade = computeSpawnFade(t, b.timeS, halfJumpDurationSec, 0.18);
-          dummy.position.set(gridX(b.x), gridY(b.y), objectZAtTime(b.timeS, t, njs));
+          const fade = computeSpawnFade(t, b.timeS, lead, 0.1);
+          const progress = jumpProgress(b.timeS - t, halfJumpDurationSec);
+          dummy.position.set(
+            gridX(b.x),
+            jumpY(gridY(b.y), progress, startLayers.get(b) ?? 0),
+            approachZ(b.timeS - t, halfJumpDurationSec, njs),
+          );
           dummy.rotation.set(t * 1.5, t * 2.2, 0);
           dummy.scale.setScalar(0.05 + 0.95 * fade);
           dummy.updateMatrix();
@@ -234,35 +251,29 @@ export function WallsAndBombsLayer({
 
     const wallMesh = wallMeshRef.current;
     if (wallMesh) {
-      const visibleWalls = querySpanWindow(
-        obstacles,
-        (o) => o.endTimeS,
-        t + 1e-6,
-        t + halfJumpDurationSec,
-      );
+      const visibleWalls = querySpanWindow(walls.items, wallEnd, t + 1e-6, t + walls.maxLead);
       const fadeAttr = wallGeo.getAttribute("aFade") as THREE.InstancedBufferAttribute;
+      const colorAttr = wallGeo.getAttribute("aColor") as THREE.InstancedBufferAttribute;
       let count = 0;
       for (let i = 0; i < visibleWalls.length && count < MAX_WALLS; i += 1) {
-        const w = visibleWalls[i];
-        if (!isWallVisible(w.timeS, w.endTimeS, t, halfJumpDurationSec)) continue;
-        const span = computeWallZSpan(w.timeS, w.endTimeS, t, njs);
-        if (!span) continue;
+        const item = visibleWalls[i];
+        if (!wallPose(item, t, pose)) continue;
 
-        const box = obstacleBox(w.x, w.y, w.w, w.h);
-        const lenZ = Math.max(0.06, span.zFront - span.zBack);
-        const centerZ = (span.zFront + span.zBack) * 0.5;
-
-        dummy.position.set(box.centerX, box.centerY, centerZ);
-        dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(box.width, box.height, lenZ);
+        dummy.position.copy(pose.position);
+        dummy.rotation.copy(pose.rotation);
+        dummy.scale.copy(pose.scale);
         dummy.updateMatrix();
         wallMesh.setMatrixAt(count, dummy.matrix);
-        fadeAttr.setX(count, computeSpawnFade(t, w.timeS, halfJumpDurationSec, 0.14));
+        const itemLead = item.halfJumpS + MOVE_IN_S;
+        fadeAttr.setX(count, computeSpawnFade(t, item.timeS, itemLead, 0.1) * pose.alpha);
+        const color = item.wall.art?.color ?? obstacleColor.fill;
+        colorAttr.setXYZ(count, color[0], color[1], color[2]);
         count += 1;
       }
       wallMesh.count = count;
       wallMesh.instanceMatrix.needsUpdate = true;
       fadeAttr.needsUpdate = true;
+      colorAttr.needsUpdate = true;
     }
   });
 

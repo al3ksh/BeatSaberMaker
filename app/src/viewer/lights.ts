@@ -1,3 +1,4 @@
+import type { MapColors } from "../types";
 import type { ViewerLightEvent } from "./types";
 
 export type LightColorKind = "off" | "blue" | "red" | "white";
@@ -37,14 +38,26 @@ export interface LightTimeline {
   ringZooms: RingEventKeyframe[];
   leftLaserSpeeds: LaserSpeedKeyframe[];
   rightLaserSpeeds: LaserSpeedKeyframe[];
+  boosts: ViewerLightEvent[];
 }
 
-const RGB_MAP: Record<LightColorKind, [number, number, number]> = {
+export type LightPalette = Record<LightColorKind, [number, number, number]>;
+
+const RGB_MAP: LightPalette = {
   off: [0, 0, 0],
   blue: [0.16, 0.56, 1.0],
   red: [1.0, 0.14, 0.24],
   white: [0.95, 0.98, 1.0],
 };
+
+/** Fixed stage colours with the map's own ones applied; "red" is colour 0, "blue" is colour 1. */
+export function lightPalette(colors: MapColors | undefined, boost: boolean): LightPalette {
+  return {
+    ...RGB_MAP,
+    red: (boost ? colors?.envLeftBoost : undefined) ?? colors?.envLeft ?? RGB_MAP.red,
+    blue: (boost ? colors?.envRightBoost : undefined) ?? colors?.envRight ?? RGB_MAP.blue,
+  };
+}
 
 function decodeValue(value: number): {
   color: LightColorKind;
@@ -76,43 +89,61 @@ function lastIndexAtOrBefore<T extends { timeS: number }>(arr: readonly T[], tim
   return lo;
 }
 
-function makeState(color: LightColorKind, intensity: number): LightChannelState {
-  const [r, g, b] = RGB_MAP[color];
+function makeState(
+  color: LightColorKind,
+  intensity: number,
+  palette: LightPalette,
+): LightChannelState {
+  const [r, g, b] = palette[color];
   return { color, intensity, r, g, b };
 }
 
-function evalChannelAt(events: readonly ViewerLightEvent[], timeS: number): LightChannelState {
-  const idx = lastIndexAtOrBefore(events, timeS);
-  if (idx < 0) return makeState("off", 0);
-
-  const ev = events[idx];
-  const dt = Math.max(0, timeS - ev.timeS);
+/** How an event looks `dt` seconds after it, before any transition toward the next one. */
+function ownState(ev: ViewerLightEvent, dt: number, palette: LightPalette): LightChannelState {
   const f = Math.max(0, Math.min(2, ev.floatValue));
   const { color, mode } = decodeValue(ev.value);
 
-  if (mode === "off") return makeState("off", 0);
-  if (mode === "on") return makeState(color, f);
+  if (mode === "off") return makeState("off", 0, palette);
   if (mode === "flash") {
     const boost = Math.max(0, 1 - dt / 0.6);
-    const intensity = f * (1 + 0.6 * boost * boost);
-    return makeState(color, intensity);
+    return makeState(color, f * (1 + 0.6 * boost * boost), palette);
   }
   if (mode === "fade") {
-    const decay = Math.max(0, 1 - dt / 1.0);
-    const intensity = f * 1.45 * decay * decay;
-    return decay <= 0 ? makeState("off", 0) : makeState(color, intensity);
+    const decay = Math.max(0, 1 - dt / 1.5);
+    return decay <= 0
+      ? makeState("off", 0, palette)
+      : makeState(color, f * 1.45 * decay * decay, palette);
   }
+  return makeState(color, f, palette);
+}
 
-  // Transition: smoothly interpolate from settled prior state over 0.5s
-  const prev = idx > 0 ? evalChannelAt(events.slice(0, idx), ev.timeS - 1e-4) : makeState("off", 0);
-  const alpha = Math.min(1, dt / 0.5);
-  const [tr, tg, tb] = RGB_MAP[color];
+/** A "transition" event is where the light arrives: the one before it blends toward it. */
+function evalChannelAt(
+  events: readonly ViewerLightEvent[],
+  timeS: number,
+  palette: LightPalette,
+): LightChannelState {
+  const idx = lastIndexAtOrBefore(events, timeS);
+  if (idx < 0) return makeState("off", 0, palette);
+
+  const ev = events[idx];
+  const state = ownState(ev, Math.max(0, timeS - ev.timeS), palette);
+  const next = events[idx + 1];
+  if (!next || next.timeS <= ev.timeS) return state;
+  const target = decodeValue(next.value);
+  if (target.mode !== "transition") return state;
+
+  const alpha = Math.min(1, (timeS - ev.timeS) / (next.timeS - ev.timeS));
+  const [tr, tg, tb] = palette[target.color];
+  const goal = Math.max(0, Math.min(2, next.floatValue));
+  // from darkness, only the brightness fades in: the colour is already the target's
+  const from = state.color === "off" ? { r: tr, g: tg, b: tb } : state;
   return {
-    color,
-    intensity: prev.intensity + (f - prev.intensity) * alpha,
-    r: prev.r + (tr - prev.r) * alpha,
-    g: prev.g + (tg - prev.g) * alpha,
-    b: prev.b + (tb - prev.b) * alpha,
+    color: target.color,
+    intensity: state.intensity + (goal - state.intensity) * alpha,
+    r: from.r + (tr - from.r) * alpha,
+    g: from.g + (tg - from.g) * alpha,
+    b: from.b + (tb - from.b) * alpha,
   };
 }
 
@@ -122,7 +153,7 @@ function buildLaserKeyframes(events: readonly ViewerLightEvent[]): LaserSpeedKey
   let lastTime = 0;
   let lastSpeed = 0;
   for (const e of events) {
-    basePhase += (e.timeS - lastTime) * lastSpeed;
+    basePhase = lastSpeed === 0 ? 0 : basePhase + (e.timeS - lastTime) * lastSpeed;
     const speed = Math.max(0, e.value) * 0.35;
     out.push({ timeS: e.timeS, speed, basePhase });
     lastTime = e.timeS;
@@ -135,6 +166,7 @@ function evalLaserPhase(frames: readonly LaserSpeedKeyframe[], timeS: number): n
   const idx = lastIndexAtOrBefore(frames, timeS);
   if (idx < 0) return 0;
   const f = frames[idx];
+  if (f.speed === 0) return 0;
   return f.basePhase + (timeS - f.timeS) * f.speed;
 }
 
@@ -151,6 +183,7 @@ export function buildLightTimeline(events: readonly ViewerLightEvent[]): LightTi
   const ringZooms: RingEventKeyframe[] = [];
   const leftRaw: ViewerLightEvent[] = [];
   const rightRaw: ViewerLightEvent[] = [];
+  const boosts: ViewerLightEvent[] = [];
 
   let currentRot = 0;
   let zoomToggle = false;
@@ -159,12 +192,15 @@ export function buildLightTimeline(events: readonly ViewerLightEvent[]): LightTi
   for (const ev of events) {
     if (ev.type >= 0 && ev.type <= 4) {
       channels[ev.type as LightGroupId].push(ev);
+    } else if (ev.type === 5) {
+      boosts.push(ev);
     } else if (ev.type === 8) {
-      const prev = currentRot;
+      // start from wherever the last move has got to, so quick repeats do not snap
+      const prev = evalRingValue(ringSpins, ev.timeS, 0);
       currentRot += Math.PI / 6;
       ringSpins.push({ timeS: ev.timeS, prevValue: prev, targetValue: currentRot });
     } else if (ev.type === 9) {
-      const prev = currentSpacing;
+      const prev = evalRingValue(ringZooms, ev.timeS, 6.0);
       zoomToggle = !zoomToggle;
       currentSpacing = zoomToggle ? 3.8 : 6.0;
       ringZooms.push({ timeS: ev.timeS, prevValue: prev, targetValue: currentSpacing });
@@ -181,6 +217,7 @@ export function buildLightTimeline(events: readonly ViewerLightEvent[]): LightTi
     ringZooms,
     leftLaserSpeeds: buildLaserKeyframes(leftRaw),
     rightLaserSpeeds: buildLaserKeyframes(rightRaw),
+    boosts,
   };
 }
 
@@ -197,15 +234,33 @@ function evalRingValue(
   return f.prevValue + (f.targetValue - f.prevValue) * smooth;
 }
 
+/** One light group at `timeS`; for lights that run a little behind the others. */
+export function channelAt(
+  timeline: LightTimeline,
+  group: LightGroupId,
+  timeS: number,
+  colors?: MapColors,
+): LightChannelState {
+  const boostIdx = lastIndexAtOrBefore(timeline.boosts, timeS);
+  const palette = lightPalette(colors, boostIdx >= 0 && timeline.boosts[boostIdx].value > 0);
+  return evalChannelAt(timeline.channels[group], timeS, palette);
+}
+
 /** Evaluate full DefaultEnvironment lighting state at `timeS` deterministically. */
-export function evaluateLightsAtTime(timeline: LightTimeline, timeS: number): LightsState {
+export function evaluateLightsAtTime(
+  timeline: LightTimeline,
+  timeS: number,
+  colors?: MapColors,
+): LightsState {
+  const boostIdx = lastIndexAtOrBefore(timeline.boosts, timeS);
+  const palette = lightPalette(colors, boostIdx >= 0 && timeline.boosts[boostIdx].value > 0);
   return {
     groups: {
-      0: evalChannelAt(timeline.channels[0], timeS),
-      1: evalChannelAt(timeline.channels[1], timeS),
-      2: evalChannelAt(timeline.channels[2], timeS),
-      3: evalChannelAt(timeline.channels[3], timeS),
-      4: evalChannelAt(timeline.channels[4], timeS),
+      0: evalChannelAt(timeline.channels[0], timeS, palette),
+      1: evalChannelAt(timeline.channels[1], timeS, palette),
+      2: evalChannelAt(timeline.channels[2], timeS, palette),
+      3: evalChannelAt(timeline.channels[3], timeS, palette),
+      4: evalChannelAt(timeline.channels[4], timeS, palette),
     },
     ringRotation: evalRingValue(timeline.ringSpins, timeS, 0),
     ringSpacing: evalRingValue(timeline.ringZooms, timeS, 6.0),

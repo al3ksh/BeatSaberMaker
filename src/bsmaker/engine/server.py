@@ -36,6 +36,7 @@ from bsmaker.engine.youtube import (
 from bsmaker.errors import GenerateCancelled
 from bsmaker.formats.layer_tokens import SUPPORTED_ENVIRONMENTS
 from bsmaker.generate import GenerateError
+from bsmaker.looks import PALETTES, RGB
 from bsmaker.pipeline import (
     LoadedPipeline,
     MissingModelsError,
@@ -78,6 +79,10 @@ def _clean_text(raw: str | None, fallback: str) -> str:
         return fallback
     cleaned = re.sub(r"[\x00-\x1f\x7f]", "", str(raw)).strip()[:120]
     return cleaned or fallback
+
+
+def _hex(color: RGB) -> str:
+    return "#" + "".join(f"{round(c * 255):02x}" for c in color)
 
 
 @dataclass(frozen=True)
@@ -309,6 +314,10 @@ class EngineServer:
             "has_layer_models": len(missing_layers) < len(_LAYER_SLOTS),
             "missing_layer_models": missing_layers,
             "environments": list(SUPPORTED_ENVIRONMENTS),
+            "palettes": [
+                {"id": p.id, "label": p.label, "left": _hex(p.left), "right": _hex(p.right)}
+                for p in PALETTES
+            ],
             "styles": list(STYLES),
         }
 
@@ -380,9 +389,6 @@ class EngineServer:
             req_dev = None
         target_dev = resolve_device(req_dev)
 
-        if self._pipeline.device != target_dev:
-            pipeline_to_device(self._pipeline, target_dev)
-
         raw_title = req.get("title")
         raw_artist = req.get("artist")
         title_out = _clean_text(raw_title if raw_title is not None else audio_path.stem, "untitled")
@@ -392,6 +398,9 @@ class EngineServer:
         cover_src = Path(cover_raw) if cover_raw else None
 
         try:
+            # Inside the try: when the card is full halfway, the models moved so far go back too.
+            if self._pipeline.device != target_dev:
+                pipeline_to_device(self._pipeline, target_dev)
             res = run_generate(
                 self._pipeline,
                 audio_path,
@@ -407,8 +416,10 @@ class EngineServer:
                 cover_src=cover_src,
                 ornaments=req.get("ornaments"),
                 lights=int(req.get("lights", 0)),
-                environment=str(req.get("environment") or "DefaultEnvironment"),
+                environment=str(req.get("environment") or "auto"),
+                colors=str(req.get("colors") or "auto"),
                 lights_rules=bool(req.get("lights_rules", False)),
+                wall_art=bool(req.get("wall_art", False)),
                 ffmpeg_path=self.cfg.ffmpeg_path,
                 progress=lambda stage, pct: self._emit({
                     "id": req_id,
@@ -448,6 +459,7 @@ class EngineServer:
             "n_bombs": res.n_bombs,
             "n_lights": res.n_lights,
             "environment": res.environment,
+            "colors": res.colors,
             "warnings": list(res.warnings),
             "used_rule_lights": used_rule_lights,
             "device_used": target_dev,

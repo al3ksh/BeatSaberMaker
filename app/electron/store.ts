@@ -18,6 +18,7 @@ export async function atomicWriteJson(filePath: string, data: unknown): Promise<
 
 export class SettingsStore {
   private readonly defaults: Settings;
+  private writing: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly filePath: string,
@@ -47,13 +48,23 @@ export class SettingsStore {
           typeof parsed.engineVersionInstalled === "string" || parsed.engineVersionInstalled === null
             ? parsed.engineVersionInstalled
             : this.defaults.engineVersionInstalled,
+        closeToTray: parsed.closeToTray !== false,
+        trayExplained: parsed.trayExplained === true,
       };
     } catch {
       return { ...this.defaults };
     }
   }
 
-  async save(partial: Partial<Settings>): Promise<Settings> {
+  /** One at a time: two at once would each write over what the other changed. */
+  save(partial: Partial<Settings>): Promise<Settings> {
+    const run = () => this.write(partial);
+    const next = this.writing.then(run, run);
+    this.writing = next.catch(() => {});
+    return next;
+  }
+
+  private async write(partial: Partial<Settings>): Promise<Settings> {
     const current = await this.load();
     const next: Settings = {
       ...current,

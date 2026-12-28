@@ -124,6 +124,7 @@ function buildLibraryEntry(
     nBombs: result.n_bombs,
     nLights: result.n_lights,
     environment: result.environment,
+    colors: result.colors,
     audioCachePath: cached.audioCachePath,
     coverCachePath: cached.coverCachePath,
     config,
@@ -242,12 +243,8 @@ export class QueueManager {
     return this.items.map(cloneItem);
   }
 
+  /** Also without the engine or the game's folder: the queue is held until both are there. */
   async enqueue(req: QueueEnqueueRequest): Promise<QueueItem> {
-    const settings = await this.options.settingsStore.load();
-    if (!settings.customLevels) {
-      throw new EngineError("not_found", "CustomLevels folder is not configured");
-    }
-
     const { thumbnailUrl = null, ...startReq } = req;
     const request: StartGenerationRequest = {
       ...startReq,
@@ -551,8 +548,10 @@ export class QueueManager {
         ornaments: cfg.ornaments,
         lights: cfg.lights,
         environment: cfg.environment,
+        colors: cfg.colors ?? "auto",
         seed: cfg.seed,
         lights_rules: cfg.lightsRules,
+        wall_art: cfg.wallArt ?? false,
         title: item.request.title,
         artist: item.request.artist,
         cover_src: cached.coverCachePath,

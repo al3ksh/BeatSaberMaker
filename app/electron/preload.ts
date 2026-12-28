@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type {
   EnginePackProgress,
   LibraryEntry,
@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld("bsm", {
   validateCustomLevels: (folder: string) => ipcRenderer.invoke("bsm:validateCustomLevels", folder),
   pickFolder: (title?: string) => ipcRenderer.invoke("bsm:pickFolder", title),
   pickAudioFile: () => ipcRenderer.invoke("bsm:pickAudioFile"),
+  getDroppedFilePath: (file: File) => webUtils.getPathForFile(file),
   pickCoverImage: () => ipcRenderer.invoke("bsm:pickCoverImage"),
   openPath: (targetPath: string) => ipcRenderer.invoke("bsm:openPath", targetPath),
   openExternalUrl: (url: string) => ipcRenderer.invoke("bsm:openExternalUrl", url),
@@ -47,6 +48,8 @@ contextBridge.exposeInMainWorld("bsm", {
   checkForUpdates: () => ipcRenderer.invoke("bsm:checkForUpdates"),
   installUpdate: () => ipcRenderer.invoke("bsm:installUpdate"),
   readMapForViewer: (folder: string) => ipcRenderer.invoke("bsm:readMapForViewer", folder),
+  readMapDensity: (folder: string) => ipcRenderer.invoke("bsm:readMapDensity", folder),
+  openInArcViewer: (folder: string) => ipcRenderer.invoke("bsm:openInArcViewer", folder),
   onQueueChanged: (cb: (items: QueueItem[]) => void) =>
     subscribe<QueueItem[]>("bsm:queueChanged", cb),
   onQueueProgress: (cb: (ev: QueueProgressEvent) => void) =>
@@ -57,4 +60,6 @@ contextBridge.exposeInMainWorld("bsm", {
     subscribe<EnginePackProgress>("bsm:enginePackProgress", cb),
   onUpdateStatus: (cb: (ev: UpdateStatus) => void) =>
     subscribe<UpdateStatus>("bsm:updateStatus", cb),
+  onHidden: (cb: () => void) => subscribe<void>("bsm:hidden", cb),
+  onOpenMap: (cb: (id: string) => void) => subscribe<string>("bsm:openMap", cb),
 });

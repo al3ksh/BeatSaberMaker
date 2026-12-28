@@ -138,6 +138,20 @@ describe("EnginePackInstaller", () => {
       });
       await installer3.install(() => {});
       expect(await installer3.needsInstall()).toBe(false);
+
+      // A file that cannot be written is an error of install(), not a crash of the app.
+      for (const blocked of ["engine-pack.zip", `${manifest.parts[1].name}.part`]) {
+        const dl4 = path.join(tmp, `dl4-${blocked}`);
+        await fs.mkdir(path.join(dl4, blocked, "in the way"), { recursive: true });
+        const installer4 = new EnginePackInstaller({
+          engineDir: path.join(tmp, "engine4"),
+          downloadDir: dl4,
+          expectedVersion: "1",
+          manifestUrl: `http://127.0.0.1:${port}/manifest.json`,
+        });
+        await expect(installer4.install(() => {})).rejects.toThrow();
+        expect(await installer4.needsInstall()).toBe(true);
+      }
     } finally {
       srv.close();
     }

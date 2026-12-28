@@ -3,8 +3,8 @@ import type { BpmChangePoint, JumpMetrics, TempoMap } from "./types";
 const DEFAULT_NJS_BY_RANK: Record<string, number> = {
   Easy: 10,
   Normal: 10,
-  Hard: 12,
-  Expert: 16,
+  Hard: 10,
+  Expert: 12,
   ExpertPlus: 16,
 };
 
@@ -105,9 +105,10 @@ export function computeJumpMetrics(
 
   let hjd = 4;
   const spb = 60 / safeBpm;
-  while (njs * spb * hjd > 17.999 && hjd > 0.0625) {
+  while (njs * spb * hjd > 17.999) {
     hjd /= 2;
   }
+  hjd = Math.max(hjd, 1);
   const hjdBeats = Math.max(hjd + safeOffset, 0.25);
   const halfJumpDurationSec = hjdBeats * spb;
   const jumpDistance = njs * spb * hjdBeats * 2;

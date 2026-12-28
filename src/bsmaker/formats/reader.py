@@ -167,6 +167,9 @@ def _parse_layers(data: dict, schema: str, to_s: Callable[[float], float]) -> La
         lights.append(LightEvent(to_s(t), t, typ, _i(_g(e, "_value")), fv))
 
     def v3_wall(e: dict) -> None:
+        custom = e.get("customData")
+        if isinstance(custom, dict) and custom.get("uninteractable") is True:
+            return  # scenery of Noodle Extensions: its x, y, w, h are not where it stands
         t = _f(_g(e, "b"))
         dur = _f(_g(e, "d"))
         obst.append(Obstacle(to_s(t), t, to_s(t + dur) - to_s(t), dur, _i(_g(e, "x")), _i(_g(e, "y")),
@@ -180,7 +183,8 @@ def _parse_layers(data: dict, schema: str, to_s: Callable[[float], float]) -> La
         t = _f(_g(e, "b"))
         tb = _f(_g(e, "tb"))
         arcs.append(Arc(to_s(t), t, _i(_g(e, "c")), _i(_g(e, "x")), _i(_g(e, "y")), _i(_g(e, "d")), to_s(tb), tb,
-                        _i(_g(e, "tx")), _i(_g(e, "ty")), _i(_g(e, "tc"))))
+                        _i(_g(e, "tx")), _i(_g(e, "ty")), _i(_g(e, "tc")),
+                        _f(_g(e, "mu")), _f(_g(e, "tmu"))))
 
     def v3_chain(e: dict) -> None:
         t = _f(_g(e, "b"))

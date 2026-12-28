@@ -8,7 +8,7 @@ import {
   generateChainLinks,
 } from "../curves";
 import { querySpanWindow, queryWindow } from "../parser";
-import { objectZAtTime } from "../timing";
+import { MOVE_IN_S, approachZ, jumpProgress, jumpY, turnProgress } from "../motion";
 import type { ViewerArc, ViewerChain } from "../types";
 import {
   computeSpawnFade,
@@ -18,6 +18,7 @@ import {
   isHitObjectVisible,
 } from "../visibility";
 import { createRibbonProfileTexture, createSoftGlowTexture } from "../textures";
+import { ARROW_TINT_DARK, ARROW_TINT_LIGHT, RIM_COLOR, RIM_SCALE, type HandColors } from "../colors";
 
 const ARC_SAMPLES = 48;
 const MAX_ARCS = 32;
@@ -27,11 +28,6 @@ const MAX_ARC_FLARES = 64;
 const MAX_CHAIN_LINKS = 512;
 const MAX_CHAIN_SPARKS = 256;
 const CHAIN_SPARK_DURATION_S = 0.14;
-
-const LEFT_BODY_COLOR = new THREE.Color("#dc142c");
-const RIGHT_BODY_COLOR = new THREE.Color("#1864f5");
-const LEFT_ARC_CORE = new THREE.Color(2.6, 0.52, 0.72);
-const RIGHT_ARC_CORE = new THREE.Color(0.45, 1.45, 2.8);
 
 /** Static index/uv layout for MAX_ARCS ribbons of ARC_SAMPLES segments; positions/colors are rewritten per frame. */
 function createArcRibbonGeometry(): THREE.BufferGeometry {
@@ -67,6 +63,7 @@ function createArcRibbonGeometry(): THREE.BufferGeometry {
 export interface ArcsAndChainsLayerProps {
   arcs: readonly ViewerArc[];
   chains: readonly ViewerChain[];
+  hands: readonly [HandColors, HandColors];
   njs: number;
   halfJumpDurationSec: number;
   getTimeS: () => number;
@@ -75,6 +72,7 @@ export interface ArcsAndChainsLayerProps {
 export function ArcsAndChainsLayer({
   arcs,
   chains,
+  hands,
   njs,
   halfJumpDurationSec,
   getTimeS,
@@ -82,13 +80,14 @@ export function ArcsAndChainsLayer({
   const arcFlareMeshRef = useRef<THREE.InstancedMesh>(null);
   const chainMeshRef = useRef<THREE.InstancedMesh>(null);
   const chainDotMeshRef = useRef<THREE.InstancedMesh>(null);
+  const chainRimMeshRef = useRef<THREE.InstancedMesh>(null);
   const chainSparkMeshRef = useRef<THREE.InstancedMesh>(null);
 
   const arcRibbonGeo = useMemo(() => createArcRibbonGeometry(), []);
   const ribbonTex = useMemo(() => createRibbonProfileTexture(), []);
   const arcFlareGeo = useMemo(() => new THREE.PlaneGeometry(0.42, 0.42), []);
-  const chainGeo = useMemo(() => new RoundedBoxGeometry(0.36, 0.11, 0.36, 2, 0.024), []);
-  const chainDotGeo = useMemo(() => new THREE.CircleGeometry(0.036, 16), []);
+  const chainGeo = useMemo(() => new RoundedBoxGeometry(0.44, 0.11, 0.44, 2, 0.024), []);
+  const chainDotGeo = useMemo(() => new THREE.CircleGeometry(0.04, 16), []);
   const chainSparkGeo = useMemo(() => new THREE.PlaneGeometry(0.36, 0.36), []);
   const sparkTex = useMemo(() => createSoftGlowTexture(), []);
 
@@ -112,6 +111,7 @@ export function ArcsAndChainsLayer({
     for (const ref of [
       arcFlareMeshRef,
       chainMeshRef,
+      chainDotMeshRef,
       chainSparkMeshRef,
     ]) {
       const m = ref.current;
@@ -134,6 +134,7 @@ export function ArcsAndChainsLayer({
   useFrame((state) => {
     const t = getTimeS();
     const halfJumpDist = Math.max(1, njs * halfJumpDurationSec);
+    const lead = halfJumpDurationSec + MOVE_IN_S;
 
     const arcFlareMesh = arcFlareMeshRef.current;
     {
@@ -146,20 +147,20 @@ export function ArcsAndChainsLayer({
         arcs,
         (a) => a.tailTimeS,
         t + 1e-6,
-        t + halfJumpDurationSec,
+        t + lead,
       );
       let arcCount = 0;
       let flareCount = 0;
 
       for (let aIdx = 0; aIdx < visibleArcs.length && arcCount < MAX_ARCS; aIdx += 1) {
         const arc = visibleArcs[aIdx];
-        if (!isArcVisible(arc.timeS, arc.tailTimeS, t, halfJumpDurationSec)) continue;
+        if (!isArcVisible(arc.timeS, arc.tailTimeS, t, lead)) continue;
 
-        const { p0, p1, p2, p3 } = computeArcControlPoints(arc, t, njs);
+        const { p0, p1, p2, p3 } = computeArcControlPoints(arc, t, njs, halfJumpDurationSec);
         const uStart = findArcVisibleUStart(p0.z, p1.z, p2.z, p3.z);
         if (uStart === null) continue;
 
-        const coreColor = arc.color === 0 ? LEFT_ARC_CORE : RIGHT_ARC_CORE;
+        const coreColor = hands[arc.color].arc;
 
         if (uStart > 0 && arcFlareMesh && flareCount < MAX_ARC_FLARES) {
           const hitPt = evaluateCubicBezier(p0, p1, p2, p3, uStart);
@@ -236,38 +237,49 @@ export function ArcsAndChainsLayer({
       const visibleLinks = queryWindow(
         chainLinks,
         t - CHAIN_SPARK_DURATION_S,
-        t + halfJumpDurationSec,
+        t + lead,
       );
+      const rimMesh = chainRimMeshRef.current;
       let count = 0;
+      let rimCount = 0;
       let sparkCount = 0;
 
       for (let i = 0; i < visibleLinks.length; i += 1) {
         const link = visibleLinks[i];
-        if (isHitObjectVisible(link.timeS, t, halfJumpDurationSec)) {
+        if (isHitObjectVisible(link.timeS, t, lead)) {
           if (count >= MAX_CHAIN_LINKS) continue;
-          const wz = objectZAtTime(link.timeS, t, njs);
-          const fade = computeSpawnFade(t, link.timeS, halfJumpDurationSec, 0.18);
-          const scale = 0.05 + 0.95 * fade;
+          const wz = approachZ(link.timeS - t, halfJumpDurationSec, njs);
+          const progress = jumpProgress(link.timeS - t, halfJumpDurationSec);
+          const wy = jumpY(link.worldY, progress);
+          const scale = 0.2 + 0.8 * computeSpawnFade(t, link.timeS, lead, 0.1);
 
-          dummy.position.set(link.worldX, link.worldY, wz);
-          dummy.rotation.set(0, 0, link.rotZ);
+          dummy.position.set(link.worldX, wy, wz);
+          dummy.rotation.set(0, 0, link.rotZ * turnProgress(progress));
           dummy.scale.setScalar(scale);
           dummy.updateMatrix();
           chainMesh.setMatrixAt(count, dummy.matrix);
-          chainMesh.setColorAt(count, link.color === 0 ? LEFT_BODY_COLOR : RIGHT_BODY_COLOR);
+          const hand = hands[link.color];
+          chainMesh.setColorAt(count, hand.body);
+          if (rimMesh && hand.dark) {
+            dummy.scale.setScalar(scale * RIM_SCALE);
+            dummy.updateMatrix();
+            rimMesh.setMatrixAt(rimCount, dummy.matrix);
+            rimCount += 1;
+          }
 
-          dummy.position.set(link.worldX, link.worldY, wz + 0.182 * scale);
+          dummy.position.set(link.worldX, wy, wz + 0.222 * scale);
           dummy.rotation.set(0, 0, 0);
           dummy.scale.setScalar(scale);
           dummy.updateMatrix();
           chainDotMesh.setMatrixAt(count, dummy.matrix);
+          chainDotMesh.setColorAt(count, hand.bright ? ARROW_TINT_DARK : ARROW_TINT_LIGHT);
           count += 1;
         } else if (chainSparkMesh && sparkCount < MAX_CHAIN_SPARKS) {
           const p = cutEffectProgress(link.timeS, t, CHAIN_SPARK_DURATION_S);
           if (p !== null) {
             const ease = 1 - (1 - p) * (1 - p);
             const fadeOut = (1 - p) * (1 - p);
-            const base = link.color === 0 ? LEFT_ARC_CORE : RIGHT_ARC_CORE;
+            const base = hands[link.color].arc;
             dummy.position.set(link.worldX, link.worldY, -0.02 - ease * 0.08);
             dummy.rotation.set(0, 0, link.rotZ);
             dummy.scale.setScalar(0.6 + ease * 1.1);
@@ -286,6 +298,12 @@ export function ArcsAndChainsLayer({
 
       chainDotMesh.count = count;
       chainDotMesh.instanceMatrix.needsUpdate = true;
+      if (chainDotMesh.instanceColor) chainDotMesh.instanceColor.needsUpdate = true;
+
+      if (rimMesh) {
+        rimMesh.count = rimCount;
+        rimMesh.instanceMatrix.needsUpdate = true;
+      }
 
       if (chainSparkMesh) {
         chainSparkMesh.count = sparkCount;
@@ -339,6 +357,15 @@ export function ArcsAndChainsLayer({
           clearcoatRoughness={0.12}
           envMapIntensity={1.3}
         />
+      </instancedMesh>
+
+      <instancedMesh
+        ref={chainRimMeshRef}
+        args={[chainGeo, undefined, MAX_CHAIN_LINKS]}
+        count={0}
+        frustumCulled={false}
+      >
+        <meshBasicMaterial color={RIM_COLOR} side={THREE.BackSide} />
       </instancedMesh>
 
       <instancedMesh

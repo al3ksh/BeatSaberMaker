@@ -76,6 +76,10 @@ rl.on("line", (line) => {
           "BTSEnvironment",
           "KaleidoscopeEnvironment",
         ],
+        palettes: [
+          { id: "mono", label: "White and black", left: "#f5f5f5", right: "#101010" },
+          { id: "lilac", label: "Lilac and white", left: "#b48cff", right: "#ffffff" },
+        ],
         styles: [
           "tech",
           "dance",
@@ -234,7 +238,9 @@ rl.on("line", (line) => {
         n_walls: 0,
         n_bombs: 0,
         n_lights: 40,
-        environment: req.environment || "DefaultEnvironment",
+        environment:
+          req.environment && req.environment !== "auto" ? req.environment : "DefaultEnvironment",
+        colors: req.colors && req.colors !== "auto" ? req.colors : "default",
         warnings:
           process.env.BSM_FAKE_LAYER_WARN === "0"
             ? []

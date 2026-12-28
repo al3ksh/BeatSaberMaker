@@ -1,471 +1,425 @@
-import { useState } from "react";
 import {
-  ArrowLeft,
-  Check,
-  ChevronDown,
-  ChevronRight,
+  Clock,
   Dices,
-  Layers,
-  Sliders,
-  Sparkles,
+  ImagePlus,
+  Lightbulb,
+  Mountain,
+  Palette,
+  RefreshCw,
+  Shapes,
+  SlidersHorizontal,
+  UserRound,
+  X,
 } from "lucide-react";
-import {
-  ENVIRONMENT_LABELS_EN,
-  EN,
-  RANK_LABELS_EN,
-  STYLE_LABELS_EN,
-} from "../../i18n/en";
-import type { MapGenerationConfig } from "../../types";
-import {
-  Badge,
-  type BadgeVariant,
-  Button,
-  Card,
-  Checkbox,
-  cn,
-  Input,
-  SegmentedControl,
-  Select,
-  Slider,
-} from "../ui/primitives";
+import { useEffect, useRef, useState } from "react";
+import type React from "react";
+import { ENVIRONMENT_LABELS_EN, EN, environmentLabel } from "../../i18n/en";
+import { type HandColors, customColors, parseCustom, tooAlike } from "../../lib/coverColors";
+import { OWN_COLORS, colorOptions } from "../../lib/mapColors";
+import { DEFAULT_LEVELS, PACK_DEFAULT_CONFIG } from "../../lib/mapConfig";
+import { POP, calm, move } from "../../lib/motion";
+import type { ColorPalette, MapGenerationConfig } from "../../types";
+import { NoteIcon, WallIcon } from "../icons";
+import { DEFAULT_COLORS, formatDuration, mapColors, titleSize } from "../layout";
+import { Select } from "../ui/primitives";
+import { ALL_RANKS, LevelTiles } from "./LevelTiles";
+import type { SongDraft } from "./StepSong";
 
-const ALL_RANKS = ["Easy", "Normal", "Hard", "Expert", "ExpertPlus"] as const;
-const ALL_STYLES = [
-  "tech",
-  "dance",
-  "speed",
-  "accuracy",
-  "balanced",
-  "challenge",
-  "fitness",
-] as const;
+export { PACK_DEFAULT_CONFIG };
 
-export const PACK_DEFAULT_CONFIG: MapGenerationConfig = {
-  mode: "pack",
-  levels: ["Hard", "Expert", "ExpertPlus"],
-  nps: null,
-  styles: [],
-  ornaments: null,
-  lights: 2,
-  environment: "DefaultEnvironment",
-  seed: 0,
-  lightsRules: false,
-};
-
-const RANK_THEME: Record<string, { dot: string; active: string }> = {
-  Easy: {
-    dot: "bg-emerald-400",
-    active: "border-emerald-500/60 bg-emerald-500/12 text-emerald-100",
-  },
-  Normal: {
-    dot: "bg-sky-400",
-    active: "border-sky-500/60 bg-sky-500/12 text-sky-100",
-  },
-  Hard: {
-    dot: "bg-amber-400",
-    active: "border-amber-500/60 bg-amber-500/12 text-amber-100",
-  },
-  Expert: {
-    dot: "bg-red-400",
-    active: "border-red-500/60 bg-red-500/12 text-red-100",
-  },
-  ExpertPlus: {
-    dot: "bg-purple-400",
-    active: "border-purple-500/60 bg-purple-500/12 text-purple-100",
-  },
-};
-
-export function rankToBadgeVariant(rank: string): BadgeVariant {
-  switch (rank) {
-    case "Easy":
-      return "emerald";
-    case "Normal":
-      return "sky";
-    case "Hard":
-      return "amber";
-    case "Expert":
-      return "red";
-    case "ExpertPlus":
-      return "purple";
-    default:
-      return "blue";
-  }
-}
+const M = EN.wizard.map;
+const S = EN.wizard.song;
 
 export interface StepMapProps {
   config: MapGenerationConfig;
   isRegenerate: boolean;
   isSubmitting?: boolean;
+  /** The environments the engine offers. */
+  environments?: string[];
+  palettes?: ColorPalette[];
+  /** What Auto means for this song. */
+  fromCover?: HandColors | null;
+  song: SongDraft;
+  /** Maps in the queue before this one. */
+  queued?: number;
+  /** What a new map waits for first, instead of the queue. */
+  waitsFor?: string | null;
+  error?: string | null;
   onChange: (next: MapGenerationConfig) => void;
-  onBack: () => void;
+  onSongChange: (next: SongDraft) => void;
   onGenerate: () => void;
 }
 
-const ORNAMENT_OPTIONS = [
-  { value: "auto", label: EN.wizard.map.ornamentsAuto },
-  { value: "0", label: "0" },
-  { value: "1", label: "1" },
-  { value: "2", label: "2" },
-  { value: "3", label: "3" },
-];
+/** A value from 0 to 3 as three lamps; each click turns it up, after 3 it starts over. */
+function Dial({
+  icon,
+  label,
+  value,
+  auto,
+  onChange,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: number | null;
+  /** Null is a value too: the engine chooses. */
+  auto?: boolean;
+  onChange: (next: number | null) => void;
+}) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const next = value === null ? 0 : value < 3 ? value + 1 : auto ? null : 0;
+  return (
+    <button
+      ref={ref}
+      type="button"
+      className="opt"
+      title={M.dialHint}
+      aria-label={`${label}: ${value ?? M.ornamentsAuto}`}
+      onClick={() => {
+        onChange(next);
+        requestAnimationFrame(() =>
+          ref.current?.querySelectorAll(".pips .on, .auto").forEach((lamp, i) =>
+            move(lamp, [{ transform: "scale(.2)" }, { transform: "none" }], 280, {
+              delay: i * 45,
+              easing: POP,
+            }),
+          ),
+        );
+      }}
+    >
+      {icon}
+      <span>
+        <small>{label}</small>
+        {value === null ? (
+          <b className="auto">{M.ornamentsAuto}</b>
+        ) : (
+          <i className="pips">
+            {[1, 2, 3].map((n) => (
+              <i key={n} className={n <= value ? "on" : undefined} />
+            ))}
+          </i>
+        )}
+      </span>
+    </button>
+  );
+}
 
-const LIGHT_OPTIONS = [
-  { value: "0", label: "0" },
-  { value: "1", label: "1" },
-  { value: "2", label: "2" },
-  { value: "3", label: "3" },
-];
+/** Two halves of the button fly apart, as if a saber went through it. */
+function cutButton(button: HTMLElement) {
+  if (calm()) return;
+  const r = button.getBoundingClientRect();
+  for (const side of [-1, 1]) {
+    const half = button.cloneNode(true) as HTMLElement;
+    Object.assign(half.style, {
+      position: "fixed",
+      left: `${r.left}px`,
+      top: `${r.top}px`,
+      width: `${r.width}px`,
+      height: `${r.height}px`,
+      margin: "0",
+      zIndex: "30",
+      pointerEvents: "none",
+      clipPath:
+        side < 0 ? "polygon(0 0,56% 0,44% 100%,0 100%)" : "polygon(56% 0,100% 0,100% 100%,44% 100%)",
+    });
+    half.setAttribute("aria-hidden", "true");
+    button.closest(".shell")?.append(half);
+    half.animate(
+      [
+        { transform: "none", opacity: 1 },
+        { transform: `translate(${side * 46}px,${26 - side * 6}px) rotate(${side * 9}deg)`, opacity: 0 },
+      ],
+      { duration: 420, easing: "cubic-bezier(.2,.7,.4,1)" },
+    ).onfinish = () => half.remove();
+  }
+}
 
-const ENVIRONMENT_OPTIONS = Object.entries(ENVIRONMENT_LABELS_EN).map(
-  ([value, label]) => ({ value, label }),
-);
-
+/** Everything about the chosen song: its name, the levels and how the map should look. */
 export function StepMap({
   config,
   isRegenerate,
   isSubmitting = false,
+  environments = [],
+  palettes,
+  fromCover,
+  song,
+  queued = 0,
+  waitsFor,
+  error,
   onChange,
-  onBack,
+  onSongChange,
   onGenerate,
 }: StepMapProps) {
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [levelNotice, setLevelNotice] = useState(false);
+  const advanced = useRef<HTMLDivElement>(null);
+  const single = config.nps !== null;
+  const selected = single ? [] : (config.levels ?? DEFAULT_LEVELS);
+  const auto = (config.colors ?? "auto") === "auto";
+  const colors = mapColors(null, auto && fromCover ? customColors(fromCover) : config.colors, palettes);
+  const own = parseCustom(config.colors);
+  const setOwn = (next: HandColors) => onChange({ ...config, colors: customColors(next) });
 
-  const selectedLevels = config.levels ?? ["Hard", "Expert", "ExpertPlus"];
-  const isSingleNps = config.mode === "custom" && config.nps !== null;
-
-  function toggleLevel(rank: string) {
-    const has = selectedLevels.includes(rank);
-    if (has && selectedLevels.length <= 1) return;
-    const nextLevels = has
-      ? selectedLevels.filter((r) => r !== rank)
-      : ALL_RANKS.filter((r) => r === rank || selectedLevels.includes(r));
-    onChange({ ...config, levels: nextLevels, nps: null });
+  /** Your own colours start from the ones the map would have had. */
+  function pickOwn() {
+    const chosen = palettes?.find((p) => p.id === config.colors);
+    setOwn((auto && fromCover) || (chosen && { left: chosen.left, right: chosen.right }) || DEFAULT_COLORS);
   }
 
-  function toggleStyle(style: string) {
-    const has = config.styles.includes(style);
-    const nextStyles = has
-      ? config.styles.filter((s) => s !== style)
-      : [...config.styles, style];
-    onChange({ ...config, styles: nextStyles });
+  useEffect(() => {
+    if (!showAdvanced) return;
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      const outside = e instanceof MouseEvent && !advanced.current?.contains(e.target as Node);
+      if (outside || (e instanceof KeyboardEvent && e.key === "Escape")) setShowAdvanced(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", close);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", close);
+    };
+  }, [showAdvanced]);
+
+  function toggleLevel(rank: string): boolean {
+    const has = selected.includes(rank);
+    if (has && selected.length <= 1) {
+      setLevelNotice(true);
+      return false;
+    }
+    setLevelNotice(false);
+    const levels = has
+      ? selected.filter((r) => r !== rank)
+      : ALL_RANKS.filter((r) => r === rank || selected.includes(r));
+    onChange({ ...config, levels, nps: null });
+    return true;
   }
 
-  function randomizeSeed() {
-    const nextSeed = Math.floor(Math.random() * 2_000_000_000) + 1;
-    onChange({ ...config, seed: nextSeed });
+  async function pickCover() {
+    const picked = await window.bsm.pickCoverImage?.();
+    if (picked) onSongChange({ ...song, coverPath: picked.path, thumbnailUrl: picked.dataUrl });
   }
+
+  const environmentOptions = Array.from(
+    new Set(["auto", ...environments, config.environment]),
+  ).map((key) => ({
+    value: key,
+    label: ENVIRONMENT_LABELS_EN[key] ?? environmentLabel(key),
+    ...(key === "auto" ? { short: M.ornamentsAuto } : {}),
+  }));
+
+  const count = single ? 1 : selected.length;
+  const summary = [M.levelCount(count), waitsFor || (queued > 0 && M.startsAfter(queued))].filter(Boolean).join(", ");
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col gap-3.5">
-      <div className="shrink-0 flex justify-center sm:justify-start">
-        <SegmentedControl
-          value={config.mode}
-          onChange={(nextMode) => {
-            if (nextMode === "pack") {
-              onChange({
-                ...PACK_DEFAULT_CONFIG,
-                seed: config.seed,
-                lightsRules: config.lightsRules,
-              });
-            } else {
-              onChange({
-                ...config,
-                mode: "custom",
-                levels: config.levels ?? ["Hard", "Expert", "ExpertPlus"],
-              });
-            }
-          }}
-          options={[
-            {
-              value: "pack",
-              label: EN.wizard.map.modePack,
-              icon: <Sparkles className="h-4 w-4" />,
-              accent: "blue",
-            },
-            {
-              value: "custom",
-              label: EN.wizard.map.modeCustom,
-              icon: <Sliders className="h-4 w-4" />,
-              accent: "gradient",
-            },
-          ]}
-        />
-      </div>
-
-      <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 space-y-3">
-        {config.mode === "pack" ? (
-          <Card className="p-5 space-y-4">
-            <div className="flex items-start gap-3.5">
-              <div className="h-10 w-10 rounded-xl bg-blue-500/15 border border-blue-500/30 flex items-center justify-center shrink-0">
-                <Sparkles className="h-5 w-5 text-blue-400" />
-              </div>
-              <div className="space-y-1">
-                <div className="text-base font-semibold text-zinc-100">
-                  {EN.wizard.map.packSummaryTitle}
-                </div>
-                <p className="text-sm text-zinc-400 leading-relaxed">
-                  {EN.wizard.map.packSummaryDesc}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              <Badge variant="amber">Hard</Badge>
-              <Badge variant="red">Expert</Badge>
-              <Badge variant="purple">Expert+</Badge>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <div className="rounded-xl bg-zinc-950/70 border border-zinc-800/80 px-3.5 py-2.5">
-                <div className="text-[11px] text-zinc-500">
-                  {EN.wizard.map.packSpecs.lights}
-                </div>
-                <div className="text-xs font-medium text-zinc-200 mt-0.5">
-                  {EN.wizard.map.packSpecs.lightsValue}
-                </div>
-              </div>
-              <div className="rounded-xl bg-zinc-950/70 border border-zinc-800/80 px-3.5 py-2.5">
-                <div className="text-[11px] text-zinc-500">
-                  {EN.wizard.map.packSpecs.ornaments}
-                </div>
-                <div className="text-xs font-medium text-zinc-200 mt-0.5">
-                  {EN.wizard.map.packSpecs.ornamentsValue}
-                </div>
-              </div>
-              <div className="rounded-xl bg-zinc-950/70 border border-zinc-800/80 px-3.5 py-2.5">
-                <div className="text-[11px] text-zinc-500">
-                  {EN.wizard.map.packSpecs.environment}
-                </div>
-                <div className="text-xs font-medium text-zinc-200 mt-0.5">
-                  {EN.wizard.map.packSpecs.environmentValue}
-                </div>
-              </div>
-            </div>
-          </Card>
-        ) : (
-          <Card className="p-4 space-y-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-medium text-zinc-400">
-                {EN.wizard.map.customModeLabel}
-              </span>
-              <SegmentedControl
-                size="sm"
-                value={isSingleNps ? "nps" : "levels"}
-                onChange={(next) => {
-                  if (next === "levels") {
-                    onChange({
-                      ...config,
-                      nps: null,
-                      levels: config.levels ?? ["Hard", "Expert", "ExpertPlus"],
-                    });
-                  } else {
-                    onChange({
-                      ...config,
-                      nps: config.nps ?? 4.0,
-                      levels: null,
-                    });
-                  }
-                }}
-                options={[
-                  {
-                    value: "levels",
-                    label: EN.wizard.map.modeLevels,
-                    icon: <Layers className="h-3.5 w-3.5" />,
-                  },
-                  {
-                    value: "nps",
-                    label: EN.wizard.map.modeSingleNps,
-                  },
-                ]}
-              />
-            </div>
-
-            {isSingleNps ? (
-              <Slider
-                label={EN.wizard.map.npsLabel}
-                value={config.nps ?? 4.0}
-                min={0.5}
-                max={12}
-                step={0.5}
-                displayValue={`${(config.nps ?? 4.0).toFixed(1)} NPS`}
-                onChange={(nps) => onChange({ ...config, nps, levels: null })}
-              />
-            ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                {ALL_RANKS.map((rank) => {
-                  const active = selectedLevels.includes(rank);
-                  const theme = RANK_THEME[rank];
-                  return (
-                    <button
-                      key={rank}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => toggleLevel(rank)}
-                      className={cn(
-                        "flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-all cursor-pointer",
-                        active
-                          ? theme.active
-                          : "border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200",
-                      )}
-                    >
-                      <span className="flex items-center gap-2">
-                        <span className={cn("h-2 w-2 rounded-full shrink-0", theme.dot)} />
-                        <span>{RANK_LABELS_EN[rank]}</span>
-                      </span>
-                      {active && <Check className="h-3.5 w-3.5 shrink-0 opacity-90" />}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            <div className="space-y-1.5">
-              <span className="block text-xs font-medium text-zinc-400">
-                {EN.wizard.map.stylesLabel}
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {ALL_STYLES.map((st) => {
-                  const active = config.styles.includes(st);
-                  return (
-                    <button
-                      key={st}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => toggleStyle(st)}
-                      className={cn(
-                        "inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-all cursor-pointer",
-                        active
-                          ? "border-red-500/70 bg-red-500/15 text-red-100 shadow-sm shadow-red-950/40"
-                          : "border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200",
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          "h-1.5 w-1.5 rounded-full transition-colors",
-                          active ? "bg-red-400" : "bg-zinc-600",
-                        )}
-                      />
-                      <span>{STYLE_LABELS_EN[st]}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div className="space-y-1">
-                <span className="block text-xs font-medium text-zinc-400">
-                  {EN.wizard.map.ornamentsLabel}
-                </span>
-                <SegmentedControl
-                  equalWidth
-                  size="sm"
-                  value={config.ornaments === null ? "auto" : String(config.ornaments)}
-                  onChange={(val) =>
-                    onChange({
-                      ...config,
-                      ornaments: val === "auto" ? null : (Number(val) as 0 | 1 | 2 | 3),
-                    })
-                  }
-                  options={ORNAMENT_OPTIONS}
-                />
-              </div>
-
-              <div className="space-y-1">
-                <span className="block text-xs font-medium text-zinc-400">
-                  {EN.wizard.map.lightsLabel}
-                </span>
-                <SegmentedControl
-                  equalWidth
-                  size="sm"
-                  value={String(config.lights)}
-                  onChange={(val) =>
-                    onChange({ ...config, lights: Number(val) as 0 | 1 | 2 | 3 })
-                  }
-                  options={LIGHT_OPTIONS}
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div className="space-y-1 text-xs">
-                <span className="block text-zinc-400 font-medium">
-                  {EN.wizard.map.environmentLabel}
-                </span>
-                <Select
-                  ariaLabel={EN.wizard.map.environmentLabel}
-                  value={config.environment}
-                  options={ENVIRONMENT_OPTIONS}
-                  onChange={(environment) => onChange({ ...config, environment })}
-                />
-              </div>
-
-              <div className="space-y-1 text-xs">
-                <label htmlFor="bsm-seed-input" className="block text-zinc-400 font-medium">
-                  {EN.wizard.map.seedLabel}
-                </label>
-                <div className="flex gap-2">
-                  <Input
-                    id="bsm-seed-input"
-                    type="number"
-                    value={config.seed}
-                    onChange={(e) =>
-                      onChange({ ...config, seed: Number(e.target.value) || 0 })
-                    }
-                    className="py-2"
-                  />
-                  <Button variant="secondary" size="sm" onClick={randomizeSeed} className="shrink-0">
-                    <Dices className="h-4 w-4" />
-                    {EN.wizard.map.randomSeedButton}
-                  </Button>
-                </div>
-              </div>
-            </div>
-
-            <div className="border-t border-zinc-800/80 pt-2.5">
-              <button
-                type="button"
-                onClick={() => setShowAdvanced((v) => !v)}
-                className="flex items-center gap-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
-              >
-                {showAdvanced ? (
-                  <ChevronDown className="h-3.5 w-3.5" />
-                ) : (
-                  <ChevronRight className="h-3.5 w-3.5" />
-                )}
-                {EN.wizard.map.advanced}
-              </button>
-              {showAdvanced && (
-                <div className="mt-2.5 rounded-xl bg-zinc-950/60 border border-zinc-800/80 p-3">
-                  <Checkbox
-                    label={EN.wizard.map.lightsRules}
-                    hint={EN.wizard.map.lightsRulesHint}
-                    checked={config.lightsRules}
-                    onChange={(lightsRules) => onChange({ ...config, lightsRules })}
-                  />
-                </div>
-              )}
-            </div>
-          </Card>
+    <>
+      <textarea
+        className="name"
+        rows={1}
+        aria-label={S.titleLabel}
+        title={S.editHint}
+        spellCheck={false}
+        style={{ fontSize: titleSize(song.title) }}
+        value={song.title}
+        onChange={(e) => onSongChange({ ...song, title: e.target.value.replace(/\n/g, " ") })}
+        onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), e.currentTarget.blur())}
+      />
+      <div className="facts">
+        <label>
+          <UserRound />
+          <input
+            className="artist"
+            aria-label={S.artistLabel}
+            title={S.editHint}
+            spellCheck={false}
+            value={song.artist}
+            onChange={(e) => onSongChange({ ...song, artist: e.target.value })}
+          />
+        </label>
+        {formatDuration(song.durationS) && (
+          <span>
+            <Clock />
+            {formatDuration(song.durationS)}
+          </span>
+        )}
+        <button type="button" aria-label={S.coverLabel} title={S.pickCoverHint} onClick={pickCover}>
+          <ImagePlus />
+          {S.changeCover}
+        </button>
+        {song.coverPath && (
+          <button
+            type="button"
+            onClick={() => onSongChange({ ...song, coverPath: null, thumbnailUrl: null })}
+          >
+            <X />
+            {S.clearCoverLabel}
+          </button>
         )}
       </div>
 
-      {isRegenerate && (
-        <div className="shrink-0 rounded-xl bg-amber-500/10 border border-amber-500/30 px-3.5 py-2 text-xs text-amber-200">
-          {EN.wizard.map.regenerateNotice}
+      <LevelTiles selected={selected} colors={colors} onToggle={toggleLevel} />
+      {levelNotice && <p className="hint" role="status">{M.keepOneLevel}</p>}
+      {single && <p className="hint">{M.singleDensityOn(config.nps!)}</p>}
+
+      <div className="opts">
+        <Select
+          icon={<Mountain />}
+          caption
+          ariaLabel={M.environmentLabel}
+          value={config.environment}
+          options={environmentOptions}
+          onChange={(environment) => onChange({ ...config, environment })}
+        />
+        <Select
+          icon={<Palette />}
+          caption
+          ariaLabel={M.colorsLabel}
+          value={config.colors ?? "auto"}
+          options={[
+            ...colorOptions(palettes, config.colors, fromCover),
+            ...(own ? [] : [{ value: OWN_COLORS, label: M.colorsPick }]),
+          ]}
+          onChange={(next) => (next === OWN_COLORS ? pickOwn() : onChange({ ...config, colors: next }))}
+        />
+        <Dial
+          icon={<WallIcon />}
+          label={M.ornamentsLabel}
+          auto
+          value={config.ornaments}
+          onChange={(ornaments) => onChange({ ...config, ornaments })}
+        />
+        <Dial
+          icon={<Lightbulb />}
+          label={M.lightsLabel}
+          value={config.lights}
+          onChange={(lights) => onChange({ ...config, lights: lights ?? 0 })}
+        />
+        <button
+          type="button"
+          className="opt"
+          role="switch"
+          aria-label={M.wallArtLabel}
+          aria-checked={config.wallArt ?? false}
+          title={M.wallArtHint}
+          onClick={() => onChange({ ...config, wallArt: !config.wallArt })}
+        >
+          <Shapes />
+          <span>
+            <small>{M.wallArtLabel}</small>
+            <b>{config.wallArt ? M.wallArtOn : M.wallArtOff}</b>
+          </span>
+        </button>
+      </div>
+      {own && (
+        <div className="hands">
+          {(["left", "right"] as const).map((hand) => (
+            <label key={hand}>
+              <input
+                type="color"
+                value={own[hand]}
+                onChange={(e) => setOwn({ ...own, [hand]: e.target.value })}
+              />
+              {hand === "left" ? M.colorLeft : M.colorRight}
+            </label>
+          ))}
+          {tooAlike(own) && <p role="status">{M.colorsAlike}</p>}
         </div>
       )}
+      {config.wallArt && <p className="hint" role="status">{M.wallArtHint}</p>}
 
-      <div className="shrink-0 flex items-center justify-between">
-        <Button variant="secondary" onClick={onBack}>
-          <ArrowLeft className="h-4 w-4" />
-          {EN.common.back}
-        </Button>
-        <Button size="lg" onClick={onGenerate} disabled={isSubmitting}>
-          <Sparkles className="h-4 w-4" />
-          {isRegenerate ? EN.wizard.map.queueRegenerate : EN.wizard.map.addToQueue}
-        </Button>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="go">
+        <button
+          type="button"
+          className="btn pri big"
+          disabled={isSubmitting || !song.title.trim()}
+          onClick={(e) => {
+            cutButton(e.currentTarget);
+            onGenerate();
+          }}
+        >
+          {isRegenerate ? <RefreshCw /> : <NoteIcon />}
+          {isRegenerate ? M.queueRegenerate : M.generate}
+        </button>
+        <div className="more" ref={advanced}>
+          <button
+            type="button"
+            className="opt square"
+            aria-label={M.advanced}
+            title={M.advanced}
+            aria-expanded={showAdvanced}
+            onClick={() => setShowAdvanced((v) => !v)}
+          >
+            <SlidersHorizontal />
+          </button>
+          <div className="pop" hidden={!showAdvanced}>
+            <div className="set">
+              <span>{M.densityLabel}</span>
+              <div className="pick" role="group" aria-label={M.densityLabel}>
+                <button
+                  type="button"
+                  aria-pressed={!single}
+                  onClick={() =>
+                    onChange({ ...config, nps: null, levels: config.levels ?? DEFAULT_LEVELS })
+                  }
+                >
+                  {M.densityByLevel}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={single}
+                  onClick={() => onChange({ ...config, nps: config.nps ?? 4, levels: null })}
+                >
+                  {M.densitySingle}
+                </button>
+              </div>
+            </div>
+            {single && (
+              <label className="set">
+                <span>{M.notesPerSecond(config.nps!)}</span>
+                <input
+                  type="range"
+                  aria-label={M.npsLabel}
+                  min={0.5}
+                  max={12}
+                  step={0.5}
+                  value={config.nps!}
+                  onChange={(e) => onChange({ ...config, nps: Number(e.target.value) })}
+                />
+              </label>
+            )}
+            <div className="set">
+              <label htmlFor="bsm-seed-input">{M.seedLabel}</label>
+              <span className="seed">
+                <input
+                  id="bsm-seed-input"
+                  type="number"
+                  value={config.seed}
+                  onChange={(e) => onChange({ ...config, seed: Number(e.target.value) || 0 })}
+                />
+                <button
+                  type="button"
+                  className="mini"
+                  aria-label={M.randomSeedButton}
+                  title={M.randomSeedButton}
+                  onClick={() =>
+                    onChange({ ...config, seed: Math.floor(Math.random() * 2_000_000_000) + 1 })
+                  }
+                >
+                  <Dices />
+                </button>
+              </span>
+            </div>
+            <label className="set check" title={M.lightsRulesHint}>
+              <span>{M.lightsRules}</span>
+              <input
+                type="checkbox"
+                checked={config.lightsRules}
+                onChange={(e) => onChange({ ...config, lightsRules: e.target.checked })}
+              />
+            </label>
+          </div>
+        </div>
+        <small>{isRegenerate ? M.regenerateNotice : summary}</small>
       </div>
-    </div>
+    </>
   );
 }

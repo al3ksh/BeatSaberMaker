@@ -2,12 +2,15 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { isServableMap, type MapServer } from "./arcViewer";
 import { EngineError, EngineManager } from "./engineManager";
 import type { EnginePackInstaller } from "./enginePack";
 import type { LibraryStore } from "./library";
 import type { AppLogger } from "./logger";
+import { readMapDensity } from "./mapDensity";
 import { readMapFolderForViewer } from "./mapReader";
 import type { QueueManager } from "./queue";
+import { isSpotifyLink, searchSpotify } from "./spotify";
 import type { SettingsStore } from "./store";
 import type {
   EngineInfo,
@@ -94,10 +97,12 @@ export interface IpcDeps {
   settingsStore: SettingsStore;
   libraryStore: LibraryStore;
   queueManager: QueueManager;
+  mapServer: MapServer;
   logger: AppLogger;
   getWindow: () => BrowserWindow | null;
   checkForUpdates?: () => Promise<void>;
-  installUpdate?: () => void;
+  installUpdate?: () => void | Promise<void>;
+  resendUpdateStatus?: () => void;
 }
 
 export function registerIpcHandlers(deps: IpcDeps): void {
@@ -110,11 +115,18 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     settingsStore,
     libraryStore,
     queueManager,
+    mapServer,
     logger,
     getWindow,
   } = deps;
 
   let cachedInfo: EngineInfo | null = null;
+
+  const isKnownMap = async (folder: string): Promise<boolean> => {
+    const { customLevels } = await settingsStore.load();
+    const known = (await libraryStore.list()).map((entry) => entry.folder);
+    return isServableMap(folder, customLevels, known);
+  };
 
   const isQueueActive = (): boolean =>
     queueManager
@@ -127,28 +139,50 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     return fetched;
   };
 
+  /** Asks the engine about this PC; a Beat Saber folder it finds is kept if there is none yet. */
+  const fetchInfoAndFolder = async (settings: Settings): Promise<Settings> => {
+    try {
+      const { detected_custom_levels: found } = await fetchAndCacheInfo(settings.device);
+      if (!settings.customLevels && found) {
+        await settingsStore.save({ customLevels: found });
+        return { ...settings, customLevels: found };
+      }
+    } catch (err) {
+      logger.warn(`Engine info failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return settings;
+  };
+
+  // Maps can be added before the engine and the game's folder are there: the queue waits for both.
+  let queueHeld = false;
+  const startQueueWhenReady = async (needsEnginePack: boolean, settings: Settings): Promise<void> => {
+    if (needsEnginePack || !settings.customLevels) {
+      if (!queueHeld) {
+        queueHeld = true;
+        await queueManager.pause();
+      }
+      return;
+    }
+    if (queueHeld) {
+      queueHeld = false;
+      queueManager.resume();
+    }
+    queueManager.kick();
+  };
+
   ipcMain.handle("bsm:getStartupState", async (): Promise<StartupState> => {
-    const settings = await settingsStore.load();
+    deps.resendUpdateStatus?.();
+    let settings = await settingsStore.load();
     const needsEnginePack = await enginePack.needsInstall();
     let info: EngineInfo | null = null;
     if (!needsEnginePack) {
-      if (isQueueActive()) {
-        info = cachedInfo;
-      } else {
-        try {
-          info = await fetchAndCacheInfo(settings.device);
-          if (!settings.customLevels && info.detected_custom_levels) {
-            await settingsStore.save({ customLevels: info.detected_custom_levels });
-            settings.customLevels = info.detected_custom_levels;
-          }
-        } catch (err) {
-          logger.warn(`Startup info failed: ${err instanceof Error ? err.message : String(err)}`);
-        }
+      if (!isQueueActive()) {
+        cachedInfo = null;
+        settings = await fetchInfoAndFolder(settings);
       }
-      if (settings.customLevels) {
-        queueManager.kick();
-      }
+      info = cachedInfo;
     }
+    await startQueueWhenReady(needsEnginePack, settings);
     return {
       needsEnginePack,
       engineVersion: expectedEngineVersion,
@@ -158,35 +192,30 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     };
   });
 
-  ipcMain.handle("bsm:installEnginePack", async (): Promise<void> => {
+  const installEnginePack = async (): Promise<void> => {
     cachedInfo = null;
     await queueManager.pause();
-    let installed = false;
-    let nextSettings: Settings | null = null;
+    let settings: Settings | null = null;
     try {
       await engine.stop();
       await enginePack.install((progress) => {
         getWindow()?.webContents.send("bsm:enginePackProgress", progress);
       });
-      nextSettings = await settingsStore.save({
-        engineVersionInstalled: expectedEngineVersion,
-      });
-      installed = true;
-      if (nextSettings.customLevels) {
-        try {
-          await fetchAndCacheInfo(nextSettings.device);
-        } catch (err) {
-          logger.warn(
-            `Post-install info failed: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        }
-      }
+      settings = await fetchInfoAndFolder(
+        await settingsStore.save({ engineVersionInstalled: expectedEngineVersion }),
+      );
     } finally {
       queueManager.resume();
-      if (installed && nextSettings?.customLevels) {
-        queueManager.kick();
-      }
+      if (settings) await startQueueWhenReady(false, settings);
     }
+  };
+
+  let installing: Promise<void> | null = null;
+  ipcMain.handle("bsm:installEnginePack", (): Promise<void> => {
+    installing ??= installEnginePack().finally(() => {
+      installing = null;
+    });
+    return installing;
   });
 
   ipcMain.handle("bsm:getInfo", async (): Promise<EngineInfo> => {
@@ -213,8 +242,8 @@ export function registerIpcHandlers(deps: IpcDeps): void {
           next.device === "cpu" ? "cpu" : cachedInfo.cuda_available ? "cuda" : "cpu",
       };
     }
-    if (next.customLevels && !(await enginePack.needsInstall())) {
-      queueManager.kick();
+    if (next.customLevels) {
+      await startQueueWhenReady(await enginePack.needsInstall(), next);
     }
     return next;
   });
@@ -289,7 +318,10 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   );
 
   ipcMain.handle("bsm:openPath", async (_ev, targetPath: string): Promise<void> => {
-    if (!targetPath) return;
+    if (!(await isKnownMap(targetPath))) {
+      logger.warn("openPath refused a folder outside CustomLevels and the library");
+      return;
+    }
     await shell.openPath(path.resolve(targetPath));
   });
 
@@ -332,8 +364,9 @@ export function registerIpcHandlers(deps: IpcDeps): void {
 
   ipcMain.handle("bsm:searchYouTube", async (_ev, query: string): Promise<YouTubeItem[]> => {
     try {
-      const res = await engine.request<{ items: YouTubeItem[] }>("search", { query });
-      return res.items;
+      const search = async (text: string) =>
+        (await engine.request<{ items: YouTubeItem[] }>("search", { query: text })).items;
+      return await (isSpotifyLink(query) ? searchSpotify(query, search) : search(query));
     } catch (err) {
       wrapIpcError(err, logger);
     }
@@ -457,7 +490,7 @@ export function registerIpcHandlers(deps: IpcDeps): void {
 
   ipcMain.handle("bsm:installUpdate", async (): Promise<void> => {
     if (deps.installUpdate) {
-      deps.installUpdate();
+      await deps.installUpdate();
     }
   });
 
@@ -467,6 +500,27 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     } catch (err) {
       logger.warn(`readMapForViewer failed: ${err instanceof Error ? err.message : String(err)}`);
       throw new Error("BSM_CODE:not_found");
+    }
+  });
+
+  ipcMain.handle("bsm:readMapDensity", async (_ev, folder: string) => {
+    try {
+      return await readMapDensity(folder);
+    } catch (err) {
+      logger.warn(`readMapDensity failed: ${err instanceof Error ? err.message : String(err)}`);
+      throw new Error("BSM_CODE:not_found");
+    }
+  });
+
+  ipcMain.handle("bsm:openInArcViewer", async (_ev, folder: string): Promise<void> => {
+    if (!(await isKnownMap(folder))) {
+      logger.warn("openInArcViewer refused a folder outside CustomLevels and the library");
+      throw new Error("BSM_CODE:not_found");
+    }
+    try {
+      await mapServer.open(path.resolve(folder));
+    } catch (err) {
+      wrapIpcError(err, logger);
     }
   });
 }

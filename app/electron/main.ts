@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { app, BrowserWindow, Menu, nativeTheme, shell } from "electron";
+import { MapServer } from "./arcViewer";
 import { createDefaultResolveLaunch, EngineManager } from "./engineManager";
 import { defaultManifestUrl, EnginePackInstaller, readEngineVersionInfo } from "./enginePack";
 import { registerIpcHandlers } from "./ipc";
@@ -8,9 +9,12 @@ import { LibraryStore } from "./library";
 import { createLogger } from "./logger";
 import { QueueManager } from "./queue";
 import { SettingsStore } from "./store";
+import { type Background, setupBackground } from "./tray";
 import { setupUpdater } from "./updater";
 
 app.setName("BeatSaberMaker");
+// Windows shows notifications only for an app it can name.
+app.setAppUserModelId(app.isPackaged ? "com.beatsabermaker.app" : process.execPath);
 // Dark title bar on Windows even when the system uses the light theme.
 nativeTheme.themeSource = "dark";
 if (process.env.BSM_USER_DATA_DIR) {
@@ -28,6 +32,12 @@ if (!gotLock) {
 let mainWindow: BrowserWindow | null = null;
 let engineManager: EngineManager | null = null;
 let queueManager: QueueManager | null = null;
+let mapServer: MapServer | null = null;
+let background: Background | null = null;
+/** Somebody asked to quit; the window may close. */
+let quitting = false;
+/** The queue is on disk and the engine is gone: the process may end. */
+let readyToQuit = false;
 
 function sendToWindow(channel: string, payload: unknown): void {
   try {
@@ -46,7 +56,7 @@ function createWindow(): BrowserWindow {
     height: 740,
     minWidth: 880,
     minHeight: 640,
-    backgroundColor: "#09090b",
+    backgroundColor: "#141318",
     // Shown on ready-to-show so the window never paints a blank (white) frame first.
     show: false,
     title: "BeatSaberMaker",
@@ -55,17 +65,35 @@ function createWindow(): BrowserWindow {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
 
+  // The window shows the app and nothing else, also when a file is dropped beside the drop area.
+  win.webContents.on("will-navigate", (ev) => {
+    if (ev.url !== win.webContents.getURL()) ev.preventDefault();
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+
   Menu.setApplicationMenu(null);
+  // A right click in a text field: a link is mostly pasted, not typed.
+  win.webContents.on("context-menu", (_ev, { isEditable, editFlags }) => {
+    if (!isEditable) return;
+    Menu.buildFromTemplate([
+      { role: "cut", enabled: editFlags.canCut },
+      { role: "copy", enabled: editFlags.canCopy },
+      { role: "paste", enabled: editFlags.canPaste },
+      { type: "separator" },
+      { role: "selectAll", enabled: editFlags.canSelectAll },
+    ]).popup({ window: win });
+  });
 
   const reveal = () => {
+    clearTimeout(fallback);
     if (!win.isDestroyed() && !win.isVisible()) win.show();
   };
+  const fallback = setTimeout(reveal, 3000); // If the first paint never comes.
   win.once("ready-to-show", reveal);
-  setTimeout(reveal, 3000); // Fallback if the first paint never comes.
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
@@ -83,14 +111,27 @@ function createWindow(): BrowserWindow {
   return win;
 }
 
+async function shutDown(): Promise<void> {
+  quitting = true;
+  try {
+    await queueManager?.shutdown();
+  } catch {
+    // Best-effort queue flush on quit.
+  }
+  // Closed before the engine stops; awaited after, as a zip may still be in the making.
+  const mapServerClosed = mapServer?.close();
+  try {
+    await engineManager?.stop();
+  } catch {
+    // Best-effort engine stop on quit.
+  }
+  await mapServerClosed;
+  readyToQuit = true;
+}
+
 if (gotLock) {
   app.on("second-instance", () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) {
-        mainWindow.restore();
-      }
-      mainWindow.focus();
-    }
+    background?.show();
   });
 
   app.whenReady().then(async () => {
@@ -133,13 +174,21 @@ if (gotLock) {
       logger,
       onChange: (items) => {
         sendToWindow("bsm:queueChanged", items);
+        background?.queueChanged(items);
       },
       onProgress: (ev) => {
         sendToWindow("bsm:queueProgress", ev);
+        if (queueManager) background?.queueChanged(queueManager.getItems(), ev.pct);
       },
       onLibraryChanged: (entries) => {
         sendToWindow("bsm:libraryChanged", entries);
       },
+    });
+
+    const engine = engineManager;
+    mapServer = new MapServer({
+      exportZip: (folder, outZip) => engine.request("export_zip", { folder, out_zip: outZip }),
+      openExternal: (url) => shell.openExternal(url),
     });
 
     const updater = setupUpdater(() => mainWindow, logger);
@@ -155,10 +204,23 @@ if (gotLock) {
       settingsStore,
       libraryStore,
       queueManager,
+      mapServer,
       logger,
       getWindow: () => mainWindow,
       checkForUpdates: updater.checkForUpdates,
-      installUpdate: updater.installUpdate,
+      resendUpdateStatus: updater.resendStatus,
+      // The installer ends the app within seconds, so everything is put away before it starts.
+      installUpdate: async () => {
+        if (quitting) return;
+        await shutDown().catch(() => {});
+        readyToQuit = true;
+        updater.installUpdate();
+        // Still here: the installer did not start.
+        setTimeout(() => {
+          app.relaunch();
+          app.quit();
+        }, 8000);
+      },
     });
 
     try {
@@ -170,27 +232,32 @@ if (gotLock) {
     }
 
     mainWindow = createWindow();
+    const queue = queueManager;
+    background = setupBackground({
+      window: mainWindow,
+      settingsStore,
+      getItems: () => queue.getItems(),
+      stopEngine: () => engine.stop(),
+      isQuitting: () => quitting,
+      quit: () => app.quit(),
+      send: sendToWindow,
+    });
+    // Windows is shutting down: nothing may hold it up.
+    mainWindow.on("session-end", () => {
+      quitting = true;
+      readyToQuit = true;
+    });
   });
 
-  let quitting = false;
   app.on("before-quit", (ev) => {
-    if (quitting || (!queueManager && !engineManager)) {
+    if (readyToQuit || (!queueManager && !engineManager)) {
       return;
     }
+    // The window can be closed by now; the process stays until the work is put away.
     ev.preventDefault();
-    quitting = true;
-    (async () => {
-      try {
-        await queueManager?.shutdown();
-      } catch {
-        // Best-effort queue flush on quit.
-      }
-      try {
-        await engineManager?.stop();
-      } catch {
-        // Best-effort engine stop on quit.
-      }
-    })().finally(() => {
+    if (quitting) return;
+    shutDown().finally(() => {
+      readyToQuit = true;
       app.quit();
     });
   });

@@ -28,6 +28,23 @@ class Obstacle:
 
 
 @dataclass(frozen=True)
+class ArtWall:
+    """A decorative wall of Noodle Extensions, in lane units (0.6 m); x 0 is the middle of the track."""
+    time_s: float
+    beat: float
+    duration_s: float
+    duration_beats: float
+    x: float  # lower left corner before the rotation
+    y: float
+    w: float
+    h: float
+    length: float
+    angle: float = 0.0  # degrees counter-clockwise around the middle of the bottom edge
+    color: tuple[float, float, float] | None = None
+    appear: str = "fade"  # or "pop"
+
+
+@dataclass(frozen=True)
 class Bomb:
     time_s: float
     beat: float
@@ -48,6 +65,8 @@ class Arc:
     tx: int
     ty: int
     td: int
+    mu: float = 1.0  # control point lengths at head and tail: below 1 flattens the curve
+    tmu: float = 1.0
 
 
 @dataclass(frozen=True)

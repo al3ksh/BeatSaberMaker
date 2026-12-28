@@ -1,0 +1,28 @@
+/** Text of the viewer's newer controls. */
+export const VIEWER_TEXT = {
+  stepBack: "Back one beat",
+  stepForward: "Forward one beat",
+  loopStart: "Loop from here",
+  loopEnd: "Loop to here",
+  loopClear: "Stop looping",
+  hideHud: "Hide controls",
+  fullscreen: "Fullscreen",
+  help: "Keyboard shortcuts",
+  hudHidden: "H shows the controls",
+  keys: [
+    ["Space", "Play / pause"],
+    ["← →", "Back / forward 5 s"],
+    [", .", "Back / forward one beat"],
+    ["↑ ↓", "Faster / slower"],
+    ["[ ]", "Set loop start / end"],
+    ["L", "Loop 4 beats, or stop looping"],
+    ["Right drag", "Look around"],
+    ["W A S D  Q E", "Fly the camera"],
+    ["Wheel", "Move closer / away"],
+    ["V", "Player view"],
+    ["H", "Hide controls"],
+    ["F", "Fullscreen"],
+    ["?", "This panel"],
+    ["Esc", "Close"],
+  ],
+} as const;

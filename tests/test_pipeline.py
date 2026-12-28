@@ -78,6 +78,21 @@ def test_run_generate_filters_layer_warnings_by_options(tmp_path: Path) -> None:
     pipeline_to_device(pipe, "cpu")
 
 
+def test_dense_maps_on_auto_still_use_the_learned_walls(tmp_path: Path, monkeypatch) -> None:
+    import bsmaker.pipeline as P
+    from types import SimpleNamespace
+
+    pipe = load_pipeline(_setup_pack(tmp_path, with_layers=False), device="cpu", load_layers=True)
+    pipe.layer_models = make_layer_models()
+    seen = []
+    monkeypatch.setattr(P, "generate_map", lambda *a, **kw: seen.append(kw["layer_models"]) or SimpleNamespace())
+    for ornaments in (None, 0):
+        run_generate(pipe, tmp_path / "song.wav", out_dir=tmp_path / "o", nps=9.0, ornaments=ornaments)
+    auto, off = seen
+    assert auto.ornaments is None and auto.decor_when is not None and auto.decor_what is not None
+    assert off.decor_when is None and off.decor_what is None
+
+
 def test_run_generate_resolves_auto_flow_level(tmp_path: Path) -> None:
     cfg = _setup_pack(tmp_path, with_layers=False)
     pipe = load_pipeline(cfg, device="cpu", load_layers=False)

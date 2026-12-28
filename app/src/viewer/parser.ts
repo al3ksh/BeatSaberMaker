@@ -1,4 +1,5 @@
 import { beatToSeconds, buildTempoMap } from "./timing";
+import { parseWallArt } from "./walls";
 import type {
   ParsedDifficultyData,
   TempoMap,
@@ -25,6 +26,53 @@ function arr(obj: Record<string, unknown>, key: string): Record<string, unknown>
   return v.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"));
 }
 
+/**
+ * Newer maps light through `lightColorEventBoxGroups`: a rough stand-in as basic events, one light
+ * type per group (in turn), from the first box of each.
+ */
+function boxGroupLights(raw: Record<string, unknown>, tempo: TempoMap): ViewerLightEvent[] {
+  const groups = arr(raw, "lightColorEventBoxGroups");
+  const ids = [...new Set(groups.map((g) => int(g.g)))].sort((a, b) => a - b);
+  const typeOf = new Map(ids.map((id, k) => [id, k % 5]));
+  const events: ViewerLightEvent[] = [];
+  for (const group of groups) {
+    const box = arr(group, "e")[0];
+    if (!box) continue;
+    const type = typeOf.get(int(group.g))!;
+    for (const e of arr(box, "e")) {
+      const beat = num(group.b) + num(e.b);
+      const brightness = num(e.s, 1);
+      const colour = int(e.c);
+      const value = (colour === 1 ? 1 : colour === 2 ? 9 : 5) + (int(e.i) === 1 ? 3 : 0);
+      events.push({
+        beat,
+        timeS: beatToSeconds(beat, tempo),
+        type,
+        value: brightness <= 0 ? 0 : value,
+        floatValue: Math.min(Math.max(brightness, 0), 1.5),
+      });
+    }
+  }
+  events.sort((a, b) => a.timeS - b.timeS);
+
+  // of two events of one type at the same moment the brighter one stays
+  const out: ViewerLightEvent[] = [];
+  const last: ViewerLightEvent[] = [];
+  for (const e of events) {
+    const prev = last[e.type];
+    if (prev && e.timeS - prev.timeS < 0.001) {
+      if (e.floatValue > prev.floatValue) {
+        prev.value = e.value;
+        prev.floatValue = e.floatValue;
+      }
+    } else {
+      last[e.type] = e;
+      out.push(e);
+    }
+  }
+  return out;
+}
+
 /** Parse v3.3.0 (primary) or v2 Beat Saber difficulty JSON into sorted viewer objects. */
 export function parseDifficultyData(
   raw: Record<string, unknown>,
@@ -33,6 +81,14 @@ export function parseDifficultyData(
   const isV2 = "_notes" in raw && !("colorNotes" in raw);
 
   if (isV2) {
+    // v2 keeps tempo changes among the events (type 100)
+    const changes = arr(raw, "_events")
+      .filter((e) => int(e._type) === 100)
+      .map((e) => ({ b: num(e._time), m: num(e._floatValue) }));
+    const tempo =
+      changes.length > 0
+        ? buildTempoMap(baseTempo.baseBpm, baseTempo.songTimeOffset, changes)
+        : baseTempo;
     const notes: ViewerNote[] = [];
     const bombs: ViewerBomb[] = [];
     for (const n of arr(raw, "_notes")) {
@@ -40,7 +96,7 @@ export function parseDifficultyData(
       const t = int(n._type);
       const x = int(n._lineIndex);
       const y = int(n._lineLayer);
-      const timeS = beatToSeconds(beat, baseTempo);
+      const timeS = beatToSeconds(beat, tempo);
       if (t === 3) {
         bombs.push({ beat, timeS, x, y });
       } else if (t === 0 || t === 1) {
@@ -60,8 +116,8 @@ export function parseDifficultyData(
         const beat = num(o._time);
         const durationBeats = Math.max(0.01, num(o._duration, 0.25));
         const typ = int(o._type);
-        const timeS = beatToSeconds(beat, baseTempo);
-        const endTimeS = beatToSeconds(beat + durationBeats, baseTempo);
+        const timeS = beatToSeconds(beat, tempo);
+        const endTimeS = beatToSeconds(beat + durationBeats, tempo);
         return {
           beat,
           timeS,
@@ -82,7 +138,7 @@ export function parseDifficultyData(
         const beat = num(e._time);
         return {
           beat,
-          timeS: beatToSeconds(beat, baseTempo),
+          timeS: beatToSeconds(beat, tempo),
           type: int(e._type),
           value: int(e._value),
           floatValue: "_floatValue" in e ? num(e._floatValue, 1) : 1,
@@ -95,14 +151,14 @@ export function parseDifficultyData(
 
     return {
       schema: "v2",
-      hasBpmChanges: false,
+      hasBpmChanges: changes.length > 0,
       notes,
       bombs,
       obstacles,
       arcs: [],
       chains: [],
       lightEvents,
-      tempo: baseTempo,
+      tempo,
     };
   }
 
@@ -159,6 +215,7 @@ export function parseDifficultyData(
         y: int(o.y),
         w: Math.max(1, int(o.w, 1)),
         h: Math.max(1, int(o.h, 1)),
+        art: parseWallArt(o.customData, tempo.baseBpm),
       };
     })
     .sort((a, b) => a.timeS - b.timeS);
@@ -202,13 +259,20 @@ export function parseDifficultyData(
         tx: int(c.tx),
         ty: int(c.ty),
         segments: Math.max(1, int(c.sc, 1)),
-        squish: Math.max(0.05, Math.min(1, num(c.s, 1))),
+        // above 1 the links run past the tail; 0 is not a valid value
+        squish: num(c.s, 1) > 0 ? num(c.s, 1) : 1,
       };
     })
     .sort((a, b) => a.timeS - b.timeS);
 
-  const lightEvents: ViewerLightEvent[] = arr(raw, "basicBeatmapEvents")
-    .map((e) => {
+  // Colour boost switches are stored apart in v3; they join the stream as type 5, as in v2.
+  const boostEvents = arr(raw, "colorBoostBeatmapEvents").map((e) => ({
+    b: e.b,
+    et: 5,
+    i: e.o ? 1 : 0,
+  }));
+  let lightEvents: ViewerLightEvent[] = [...arr(raw, "basicBeatmapEvents"), ...boostEvents]
+    .map((e: Record<string, unknown>) => {
       const beat = num(e.b);
       return {
         beat,
@@ -219,6 +283,16 @@ export function parseDifficultyData(
       };
     })
     .sort((a, b) => a.timeS - b.timeS);
+
+  const lit = (e: ViewerLightEvent) => e.type >= 0 && e.type <= 4;
+  if (!lightEvents.some((e) => lit(e) && e.value > 0)) {
+    const derived = boxGroupLights(raw, tempo);
+    if (derived.length > 0) {
+      lightEvents = [...lightEvents.filter((e) => !lit(e)), ...derived].sort(
+        (a, b) => a.timeS - b.timeS,
+      );
+    }
+  }
 
   return {
     schema: "v3",
@@ -254,6 +328,9 @@ export function queryWindow<T extends TimedObject>(
   return out;
 }
 
+/** Longest duration per list; the lists are never changed after parsing. */
+const longestSpan = new WeakMap<readonly TimedObject[], number>();
+
 /**
  * Return span items (walls, arcs, chains) intersecting `[minTimeS, maxTimeS]`.
  * An item with `[timeS, endTimeS]` overlaps if `endTimeS >= minTimeS && timeS <= maxTimeS`.
@@ -265,9 +342,24 @@ export function querySpanWindow<T extends TimedObject>(
   maxTimeS: number,
 ): T[] {
   if (items.length === 0 || maxTimeS < minTimeS) return [];
+  // nothing that started more than the longest duration ago can still be running
+  let longest = longestSpan.get(items);
+  if (longest === undefined) {
+    longest = 0;
+    for (const item of items) longest = Math.max(longest, getEndTimeS(item) - item.timeS);
+    longestSpan.set(items, longest);
+  }
+  const from = minTimeS - longest - 1e-6;
+  let lo = 0;
+  let hi = items.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (items[mid].timeS < from) lo = mid + 1;
+    else hi = mid;
+  }
   const out: T[] = [];
   // Items are sorted by start timeS, so we can stop once timeS > maxTimeS.
-  for (let i = 0; i < items.length; i += 1) {
+  for (let i = lo; i < items.length; i += 1) {
     const item = items[i];
     if (item.timeS > maxTimeS) break;
     if (getEndTimeS(item) >= minTimeS) {

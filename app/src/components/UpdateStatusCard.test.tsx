@@ -21,8 +21,8 @@ describe("UpdateStatusCard", () => {
   it("idle", () => {
     const card = setup({ state: "idle" });
     expect(card).toHaveAttribute("data-state", "idle");
-    expect(screen.getByText("Updates")).toBeInTheDocument();
-    expect(screen.getByText("Current version v0.1.0")).toBeInTheDocument();
+    // The version is already at the top of the Settings panel: idle shows only the button.
+    expect(screen.queryByRole("status")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
     expect(checkForUpdates).toHaveBeenCalled();
   });

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { RIM_COLOR, type HandColors } from "../colors";
 
 /**
  * Stylized floating VR avatar (big rounded head, hoodie torso, no legs, floating gloved hands
@@ -13,8 +14,6 @@ const HAIR = "#262b4a";
 const HOODIE = "#3d4579";
 const HOODIE_TRIM = "#5b66a3";
 const GLOVE = "#f4f6fb";
-const LEFT_ACCENT: [number, number, number] = [2.2, 0.24, 0.4];
-const RIGHT_ACCENT: [number, number, number] = [0.26, 1.0, 2.5];
 
 function createTorsoGeometry(): THREE.BufferGeometry {
   // Rounded, slightly tapered hoodie body (lathe profile), flattened front-to-back
@@ -35,7 +34,7 @@ function createTorsoGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
-export function PlayerAvatar() {
+export function PlayerAvatar({ hands }: { hands: readonly [HandColors, HandColors] }) {
   const headRef = useRef<THREE.Group>(null);
   const torsoRef = useRef<THREE.Group>(null);
   const leftHandRef = useRef<THREE.Group>(null);
@@ -75,18 +74,17 @@ export function PlayerAvatar() {
       glove: new THREE.MeshStandardMaterial({ color: GLOVE, emissive: GLOVE, emissiveIntensity: 0.12, roughness: 0.6, metalness: 0, envMapIntensity: 0.6 }),
       hilt: new THREE.MeshStandardMaterial({ color: "#1e293b", roughness: 0.3, metalness: 0.9 }),
       zipper: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.35, 0.9, 1.8), toneMapped: false }),
-      left: new THREE.MeshBasicMaterial({ color: new THREE.Color(...LEFT_ACCENT), toneMapped: false }),
-      right: new THREE.MeshBasicMaterial({ color: new THREE.Color(...RIGHT_ACCENT), toneMapped: false }),
+      // a near-black saber stays black and gets a light outline
+      left: new THREE.MeshBasicMaterial({ color: hands[0].dark ? hands[0].body : hands[0].glow, toneMapped: false }),
+      right: new THREE.MeshBasicMaterial({ color: hands[1].dark ? hands[1].body : hands[1].glow, toneMapped: false }),
+      outline: new THREE.MeshBasicMaterial({ color: RIM_COLOR, side: THREE.BackSide }),
     }),
-    [],
+    [hands],
   );
 
-  useEffect(() => {
-    return () => {
-      Object.values(geos).forEach((g) => g.dispose());
-      Object.values(mats).forEach((m) => m.dispose());
-    };
-  }, [geos, mats]);
+  useEffect(() => () => Object.values(geos).forEach((g) => g.dispose()), [geos]);
+  // New colours give new materials; the shapes stay.
+  useEffect(() => () => Object.values(mats).forEach((m) => m.dispose()), [mats]);
 
   useFrame((state) => {
     const t = state.clock.elapsedTime;
@@ -133,6 +131,9 @@ export function PlayerAvatar() {
       {/* Saber: hilt through the fist, glowing blade forward-up */}
       <mesh geometry={geos.hilt} material={mats.hilt} position={[0, -0.01, 0]} />
       <mesh geometry={geos.blade} material={side < 0 ? mats.left : mats.right} position={[0, 0.39, 0]} />
+      {hands[side < 0 ? 0 : 1].dark && (
+        <mesh geometry={geos.blade} material={mats.outline} position={[0, 0.39, 0]} scale={[1.5, 1.01, 1.5]} />
+      )}
     </group>
   );
 

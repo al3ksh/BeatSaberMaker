@@ -6,6 +6,10 @@ export interface Settings {
   device: DevicePref;
   exportDir: string;
   engineVersionInstalled: string | null;
+  /** Closing the window leaves the app in the tray; false quits it. */
+  closeToTray?: boolean;
+  /** The first time in the tray has been explained. */
+  trayExplained?: boolean;
 }
 
 export interface YouTubeItem {
@@ -19,6 +23,13 @@ export interface YouTubeItem {
   thumbnail_url: string | null;
 }
 
+export interface ColorPalette {
+  id: string;
+  label: string;
+  left: string;
+  right: string;
+}
+
 export interface EngineInfo {
   version: string;
   cuda_available: boolean;
@@ -28,6 +39,8 @@ export interface EngineInfo {
   has_layer_models: boolean;
   missing_layer_models: string[];
   environments: string[];
+  /** Absent from older engines. */
+  palettes?: ColorPalette[];
   styles: string[];
 }
 
@@ -39,8 +52,11 @@ export interface MapGenerationConfig {
   ornaments: number | null;
   lights: number;
   environment: string;
+  /** "auto", "default" or a palette id; missing in older saved data means "auto". */
+  colors?: string;
   seed: number;
   lightsRules: boolean;
+  wallArt?: boolean;
 }
 
 export interface StartGenerationRequest {
@@ -79,6 +95,8 @@ export interface GenerateOutput {
   n_bombs: number;
   n_lights: number;
   environment: string;
+  /** Palette id or "default"; absent from older engines. */
+  colors?: string;
   warnings: string[];
   used_rule_lights: boolean;
   device_used: string;
@@ -104,6 +122,7 @@ export interface LibraryEntry {
   nBombs: number;
   nLights: number;
   environment: string;
+  colors?: string;
   audioCachePath: string;
   coverCachePath: string | null;
   config: MapGenerationConfig;
@@ -177,6 +196,19 @@ export interface StartupState {
   info: EngineInfo | null;
 }
 
+export type MapRgb = [number, number, number];
+
+/** A map's own colours (0-1); a missing field means the viewer's fixed colour. */
+export interface MapColors {
+  left?: MapRgb;
+  right?: MapRgb;
+  envLeft?: MapRgb;
+  envRight?: MapRgb;
+  obstacle?: MapRgb;
+  envLeftBoost?: MapRgb;
+  envRightBoost?: MapRgb;
+}
+
 export interface ViewerDifficultyRaw {
   characteristic: string;
   rank: string;
@@ -185,6 +217,7 @@ export interface ViewerDifficultyRaw {
   njs: number;
   njsOffset: number;
   raw: Record<string, unknown>;
+  colors?: MapColors;
 }
 
 export interface ViewerMapPackage {
@@ -198,4 +231,24 @@ export interface ViewerMapPackage {
   coverDataUrl: string | null;
   audioBytes: Uint8Array | null;
   difficulties: ViewerDifficultyRaw[];
+}
+
+/** Notes over time, for the density chart of a map. */
+export interface MapDensity {
+  durationS: number;
+  /** Counts per equal slice of the song, 120 slices, one list per hand. */
+  levels: Array<{ rank: string; nNotes: number; left: number[]; right: number[] }>;
+  /** The map's own saber colours (#rrggbb), or null for the game's default red and blue. */
+  colors: { left: string; right: string } | null;
+  /** About half a minute of one level, for the moving track; null without notes. */
+  sample: MapSample | null;
+}
+
+/** A stretch of a map in seconds from its start; it is played in a loop. */
+export interface MapSample {
+  seconds: number;
+  /** [time, hand, lane, row, cut direction] */
+  notes: number[][];
+  /** [time, duration, x, y, width, height] */
+  walls: number[][];
 }

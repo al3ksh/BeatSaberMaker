@@ -52,7 +52,9 @@ describe("viewer geometry", () => {
     const crouch = obstacleBox(1, 2, 2, 3);
     expect(crouch.centerX).toBeCloseTo(0.0, 6);
     expect(crouch.width).toBeCloseTo(1.2, 6);
-    expect(crouch.centerY - crouch.height / 2).toBeCloseTo(1.65, 6);
+    expect(crouch.centerY - crouch.height / 2).toBeCloseTo(1.625, 6);
+    // a full wall and a crouch wall end at the same height
+    expect(full.centerY + full.height / 2).toBeCloseTo(crouch.centerY + crouch.height / 2, 6);
   });
 
   it("frames both the player marker and hit plane in Top and Side camera presets", () => {

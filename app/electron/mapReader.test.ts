@@ -71,6 +71,89 @@ describe("readMapFolderForViewer", () => {
     expect(pkg.difficulties[0].njsOffset).toBe(-0.159);
   });
 
+  async function readColorsOf(info: Record<string, unknown>, customData?: unknown, idx?: unknown) {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), "bsm-mapreader-col-"));
+    dirs.push(tmp);
+    const beatmap = {
+      _difficulty: "Hard",
+      _beatmapFilename: "Hard.dat",
+      ...(idx === undefined ? {} : { _beatmapColorSchemeIdx: idx }),
+      ...(customData === undefined ? {} : { _customData: customData }),
+    };
+    await fsp.writeFile(
+      path.join(tmp, "Info.dat"),
+      JSON.stringify({
+        _songName: "Colors",
+        ...info,
+        _difficultyBeatmapSets: [{ _difficultyBeatmaps: [beatmap] }],
+      }),
+    );
+    await fsp.writeFile(path.join(tmp, "Hard.dat"), "{}");
+    return (await readMapFolderForViewer(tmp)).difficulties[0].colors;
+  }
+
+  const red = { r: 1, g: 0, b: 0 };
+  const green = { r: 0, g: 1, b: 0, a: 1 };
+
+  it("reads an overriding color scheme before _customData", async () => {
+    const colorScheme = {
+      saberAColor: green,
+      saberBColor: red,
+      environmentColor0: red,
+      environmentColor1: green,
+      obstaclesColor: green,
+      environmentColor0Boost: red,
+      environmentColor1Boost: green,
+    };
+    const info = { _colorSchemes: [{ useOverride: true, colorScheme }] };
+    expect(await readColorsOf(info, { _colorLeft: red }, 0)).toEqual({
+      left: [0, 1, 0],
+      right: [1, 0, 0],
+      envLeft: [1, 0, 0],
+      envRight: [0, 1, 0],
+      obstacle: [0, 1, 0],
+      envLeftBoost: [1, 0, 0],
+      envRightBoost: [0, 1, 0],
+    });
+  });
+
+  it("reads _customData when the scheme is not overriding or out of range", async () => {
+    const info = { _colorSchemes: [{ useOverride: false, colorScheme: { saberAColor: green } }] };
+    const custom = {
+      _colorLeft: red,
+      _colorRight: green,
+      _envColorLeft: green,
+      _envColorRight: red,
+      _obstacleColor: red,
+    };
+    const expected = {
+      left: [1, 0, 0],
+      right: [0, 1, 0],
+      envLeft: [0, 1, 0],
+      envRight: [1, 0, 0],
+      obstacle: [1, 0, 0],
+    };
+    expect(await readColorsOf(info, custom, 0)).toEqual(expected);
+    expect(await readColorsOf(info, custom, 7)).toEqual(expected);
+  });
+
+  it("returns no colors for a map without them", async () => {
+    expect(await readColorsOf({})).toBeUndefined();
+  });
+
+  it("clamps channels and drops bad values one by one", async () => {
+    const info = {
+      _colorSchemes: [
+        {
+          useOverride: true,
+          colorScheme: { saberAColor: { r: "1", g: 0, b: 0 }, saberBColor: { r: 9, g: -1, b: 0.5 } },
+        },
+      ],
+    };
+    const custom = { _colorLeft: green, _envColorLeft: { r: 1, g: null, b: 0 }, _obstacleColor: 5 };
+    expect(await readColorsOf(info, custom, 0)).toEqual({ left: [0, 1, 0], right: [1, 0, 0.5] });
+  });
+
   it("rejects path traversal filenames in Info.dat", async () => {
     const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), "bsm-mapreader-sec-"));
     dirs.push(tmp);

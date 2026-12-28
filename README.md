@@ -14,7 +14,7 @@
 
 [**Download**](https://github.com/al3ksh/BeatSaberMaker/releases/latest) · [How it works](#how-it-works) · [Command line](#command-line) · [Building from source](#building-from-source)
 
-<img src="docs/images/done.png" width="820" alt="A finished map: Hard, Expert and Expert+ in one pack">
+<img src="docs/images/new-map.png" width="820" alt="New Map: a song is picked, with its levels, colors and lights">
 
 </div>
 
@@ -34,44 +34,53 @@ The maps come from machine-learning models trained on curated community maps fro
 
 ## Features
 
-- 🎵 **Any song.** Search YouTube or paste a link, or use an MP3, WAV, OGG, FLAC or M4A file.
-- 🎯 **Real difficulty levels.** The default **Standard Pack** puts Hard, Expert and Expert+ in one map. **Custom** mode lets you pick the levels or an exact notes-per-second target, a map style and a seed.
-- 🧠 **Two-stage note generation.** A timing model decides *when* notes go. A pattern model decides *which* notes they are (color, position, cut direction).
-- ✨ **The rest of the map too.** Arcs and chains, decorative walls and bombs, and a lightshow. A neural model writes the lights, and a rule-based lightshow is available as an alternative.
-- 🛡️ **Playable by construction.** Generated maps pass the built-in checker with zero hard violations.
-- 👀 **Built-in 3D preview.** Watch the map play in sync with the song before you put on the headset: notes, arcs, chains, walls, bombs and lights, with player, side and free cameras.
-- 📚 **My Maps library.** Search, regenerate with a new seed, export a `.zip` to share, open the folder, or delete a map (it goes to the Recycle Bin).
+- 🎵 **Any song.** Search YouTube, paste a YouTube or Spotify link, or drop an MP3, WAV, OGG, FLAC or M4A file.
+- 🎯 **Real difficulty levels.** Hard, Expert and Expert+ come in one map by default. Tick the levels you want, from Easy to Expert+, or ask for an exact number of notes per second.
+- 🎨 **Colors from the cover.** The map takes two clearly different colors from the song's cover. You can also pick a palette or set each hand yourself.
+- ✨ **More than notes.** Arcs and chains, bombs, walls that follow the song, and a full lightshow on 38 of the game's backgrounds.
+- 🛡️ **Made to be played.** Rules for parity, vision blocks, crossovers and hand speed are applied while the notes are being written, and every map is checked at the end.
+- 👀 **3D preview.** Watch the map with its music before you put on the headset, or open it in [ArcViewer](https://github.com/AllPoland/ArcViewer) with one click.
+- 📋 **A queue.** Line up as many songs as you like. Close the window and the app keeps working from the tray.
+- 📚 **My Maps.** Preview, regenerate, export a `.zip` to share, open the folder, or delete (it goes to the Recycle Bin).
 - 🔄 **Auto-updates.** The app updates itself from GitHub Releases.
 
 <table>
   <tr>
-    <td align="center"><img src="docs/images/song.png" alt="Step 1: pick a song"><br><sub><b>1. Pick a song</b> (YouTube or file)</sub></td>
-    <td align="center"><img src="docs/images/map-settings.png" alt="Step 2: map settings"><br><sub><b>2. Choose the map</b> (pack or custom)</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/images/generating.png" alt="Generation progress"><br><sub><b>3. Generate</b> (about 30–60 s on a GPU)</sub></td>
-    <td align="center"><img src="docs/images/my-maps.png" alt="My Maps library"><br><sub><b>4. Play, share, regenerate</b></sub></td>
+    <td align="center"><img src="docs/images/queue.png" alt="The queue: one map is being made, one waits, two are finished"><br><sub>The queue</sub></td>
+    <td align="center"><img src="docs/images/my-maps.png" alt="My Maps: a wall of covers"><br><sub>My Maps</sub></td>
   </tr>
 </table>
 
-### Built-in 3D preview
+<div align="center"><sub>The songs, artists and covers in these pictures are made up.</sub></div>
 
-Before you put on the headset, watch the generated map play in sync with the song, right in the app. The preview shows what the generator wrote: notes being cut, arcs and chains, walls, bombs and the lightshow. You can switch difficulties, change the camera and playback speed, and seek anywhere in the song.
+### 3D preview
+
+Notes, arcs, chains, walls, bombs and lights, in time with the song. Switch levels, slow it down, loop a part, or look from the player's place, from the side, from the top or with a free camera. The preview draws its own simplified stages in the spirit of the game's backgrounds.
 
 <table>
   <tr>
-    <td align="center"><img src="docs/images/viewer-walls-arcs.png" alt="3D preview: walls and arcs on an Expert map"><br><sub>Walls and arcs</sub></td>
-    <td align="center"><img src="docs/images/viewer-cuts-lights.png" alt="3D preview: cut notes and lasers"><br><sub>Cut notes and the lightshow</sub></td>
+    <td align="center"><img src="docs/images/preview-notes.jpg" alt="Preview: blocks in a tunnel of triangles"></td>
+    <td align="center"><img src="docs/images/preview-walls.jpg" alt="Preview: a wall beside the track between lit columns"></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/preview-tunnel.jpg" alt="Preview: a six-sided tunnel in blue light"></td>
+    <td align="center"><img src="docs/images/preview-arches.jpg" alt="Preview: arches over the track"></td>
   </tr>
 </table>
+
+### Wall art
+
+Wall art is an optional switch that builds big shapes out of walls around the track. It is off by default, because **everyone who plays such a map needs the [Noodle Extensions](https://github.com/Aeroluna/Heck) mod**. All other maps work without mods beyond the ones custom songs need.
 
 ## Download and install
 
 1. Download **`BeatSaberMaker-Setup-<version>.exe`** from the [latest release](https://github.com/al3ksh/BeatSaberMaker/releases/latest) and run it.
    The installer is not code-signed yet, so Windows SmartScreen may show a warning. Click **More info → Run anyway**.
-2. On first launch, click **Download Engine**. The app downloads the AI engine pack from the same release. The pack is about **5 GB** and contains PyTorch with CUDA, the trained models, ffmpeg and yt-dlp. Every part is checked with SHA-256, and an interrupted download resumes where it stopped.
-3. Select your Beat Saber `CustomLevels` folder. The app fills it in when it can find the game.
+2. On first launch, click **Download** on the New Map page. The app gets the AI engine from the same release: about **5 GB** with PyTorch and CUDA, the trained models, ffmpeg and yt-dlp. Every part is checked with SHA-256, and an interrupted download continues where it stopped. You can pick songs in the meantime; they wait in the queue.
+3. The app finds your Beat Saber folder by itself. If it cannot, it asks for it.
 4. Generate a map, start Beat Saber, and look for it under **Custom Levels** as `BSM - <song title>`.
+
+**Updating from an older version:** the app updates itself and then asks for the new engine once. Your maps, queue and settings stay.
 
 **Requirements:** Windows 10 or 11 (x64) and about 10 GB of free disk space. An NVIDIA GPU is strongly recommended: a map takes about half a minute on an RTX card. Without one the engine runs on the CPU, which is much slower.
 
@@ -91,7 +100,7 @@ song ─► decode + beat grid ─► timing model ─► pattern model ─► p
 - **Timing model.** Reads the song's mel spectrogram on a beat-aligned grid and predicts note onsets for the target density in notes per second.
 - **Pattern model.** An autoregressive model over note tokens. For each onset it picks color, column, row and cut direction, based on the music and the notes before it.
 - **Playability mask.** Hard rules are enforced during sampling, so bad notes are never generated in the first place. The rules cover swing parity, hand speed, vision blocks, same-cell collisions, crossovers, saber clashes in doubles and handclaps, and they were calibrated on human maps.
-- **Layers.** Separate small models add ornaments (arcs and chains), decoration (walls and bombs) and lights for the Default environment. Each layer is checked against the notes so nothing collides.
+- **Layers.** Separate small models add ornaments (arcs and chains), decoration (walls and bombs) and lights, which are then fitted to the chosen background. Walls beside the track follow the sections of the song, and quiet breaks get small shows. Each layer is checked against the notes so nothing collides, and an arc never leads the saber through a bomb.
 - **Desktop app.** An Electron and React UI. It talks to a frozen Python engine (`bsmaker engine`, JSON lines over stdin and stdout), which ships as a separate versioned download.
 
 ## Command line
@@ -111,11 +120,12 @@ Main options for `generate`:
 |---|---|
 | `--levels` | Comma-separated difficulties: `easy,normal,hard,expert,expertplus` |
 | `--nps` | One difficulty at a target number of notes per second (0.5–12) |
-| `--style` | Style tag; repeat it for several |
 | `--ozdoby` | Ornaments and decoration level 0–3 (default: automatic from density) |
 | `--swiatla` | Lights level 0–3 (default 2) |
 | `--swiatla-reguly` | Use the rule-based lightshow instead of the model |
-| `--tlo` | Environment name (default `Default`) |
+| `--tlo` | Environment name (default `auto`, picked from the song) |
+| `--kolory` | Color palette id, `custom-rrggbb-rrggbb` for your own left and right hand, `default` for the game's colors, or `auto` (default) |
+| `--sztuka-scian` | Wall art around the track (needs the Noodle Extensions mod) |
 | `--seed` | Generates a different map for the same song |
 | `--out` | Output folder (default: your `CustomLevels`) |
 | `--overwrite` | Replace an existing `BSM - …` map |
@@ -152,7 +162,7 @@ npx electron-builder --win --publish never
 - `build_engine_pack.py` freezes the engine with PyInstaller, splits it into parts small enough for a release, and writes a manifest.
 - When the engine changes, bump `engineVersion` and set `releaseTag` in `app/engine-version.json` to the release that will carry the new pack. App-only releases upload just the installer, blockmap and latest.yml.
 
-[`.github/workflows/release.yml`](.github/workflows/release.yml) runs the whole release pipeline. Versions 0.1.0 to 0.1.4 were built locally with the same steps.
+[`.github/workflows/release.yml`](.github/workflows/release.yml) runs the whole release pipeline. All versions so far were built locally with the same steps.
 
 ## Project layout
 
@@ -164,11 +174,12 @@ tests/         Python tests (pytest)
 docs/          Quickstart, data pipeline, Colab training, design specs and plans
 ```
 
-## Known issues in 0.1.4
+## Known issues
 
 - The installer and the engine are not code-signed, so SmartScreen shows a warning.
 - Tested only on Windows 11 with an NVIDIA RTX GPU. CPU-only generation works but has not been benchmarked.
-- The built-in preview is an approximation of the game, not a pixel-perfect copy. Lights in particular are simplified.
+- The preview is an approximation of the game. Its stages and lights are simplified.
+- Some backgrounds come from music packs, and not all of them have been tested on a game without the pack. If one does not load, choose another under **Background** and regenerate the map.
 
 ## Credits
 

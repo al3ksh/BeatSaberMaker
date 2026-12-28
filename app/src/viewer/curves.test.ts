@@ -40,6 +40,15 @@ describe("viewer curves (arcs & chains)", () => {
     expect(start).toEqual(p0);
     expect(end).toEqual(p3);
 
+    // While still jumping, an end sits below its row, like its note
+    expect(computeArcControlPoints(arc, 1.0, 14, 1.5).p0.y).toBeLessThan(gridY(0));
+
+    // Handles stay in their note's plane and follow mu / tmu
+    expect([p1.z, p2.z]).toEqual([p0.z, p3.z]);
+    const half = computeArcControlPoints({ ...arc, mu: 0.5, tmu: 0 }, 1.0, 14);
+    expect(half.p0.y - half.p1.y).toBeCloseTo((p0.y - p1.y) / 2, 6);
+    expect(half.p2.y).toBeCloseTo(half.p3.y, 6);
+
     // Head direction d=1 (Down) pulls P1.y below P0.y
     expect(p1.y).toBeLessThan(p0.y);
     // Tail direction tc=0 (Up) pulls P2.y below P3.y so curve enters P3 going Up

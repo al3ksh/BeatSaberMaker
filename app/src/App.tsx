@@ -1,50 +1,84 @@
-import { useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
 import {
-  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  Check,
   Cpu,
-  FolderHeart,
-  ListOrdered,
-  PlusCircle,
+  Download,
+  ExternalLink,
+  FolderOpen,
+  LayoutGrid,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
   X,
 } from "lucide-react";
-import appIcon from "./assets/icon.png";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type React from "react";
 import { EN, extractErrorCode, formatErrorEn } from "./i18n/en";
-import { EngineForgeAnimation } from "./components/EngineForgeAnimation";
-import { FirstRun } from "./components/FirstRun";
+import { Shell } from "./components/Backdrop";
+import { ConfirmDelete } from "./components/ConfirmDelete";
 import { LibraryView } from "./components/LibraryView";
-import { QueueAddedNotice } from "./components/QueueAddedNotice";
+import { MapView } from "./components/MapView";
+import { Menu, type MenuState, menuAt } from "./components/Menu";
 import { QueuePanel } from "./components/QueuePanel";
 import { QueueStatusBar } from "./components/QueueStatusBar";
 import { SettingsButton } from "./components/SettingsButton";
-import { SettingsModal } from "./components/SettingsModal";
-import { Badge, Button, SegmentedControl, cn } from "./components/ui/primitives";
+import { SettingsView } from "./components/SettingsView";
+import { SetupStrip, useSetup } from "./components/Setup";
+import { Splash } from "./components/Splash";
+import { Toast } from "./components/Toast";
+import { type Tab, TopBar } from "./components/TopBar";
+import { Thumb } from "./components/layout";
 import { Wizard } from "./components/wizard/Wizard";
 import { useQueue } from "./hooks/useQueue";
 import { MapViewer } from "./viewer/components/MapViewer";
+import { leaveWall } from "./lib/leaveWall";
+import { finalizeConfig } from "./lib/mapConfig";
+import { pauseFrames } from "./lib/motion";
 import { mergeUpdateStatus } from "./lib/updateStatus";
-import type { EngineInfo, LibraryEntry, Settings, StartupState, UpdateStatus } from "./types";
-
-type Tab = "create" | "queue" | "library";
+import type {
+  EngineInfo,
+  LibraryEntry,
+  QueueItem,
+  Settings,
+  StartupState,
+  UpdateStatus,
+  YouTubeItem,
+} from "./types";
 
 const GITHUB_REPO_URL = "https://github.com/al3ksh/BeatSaberMaker";
-const NOTICE_TIMEOUT_MS = 4000;
+const NOTICE_TIMEOUT_MS = 5000;
+
+interface Notice {
+  text: string;
+  detail?: string;
+  cover?: React.ReactNode;
+  action?: string;
+  onAction?: () => void;
+  /** An error: it stays until it is closed. */
+  alert?: boolean;
+}
 
 export function App() {
   const [startup, setStartup] = useState<StartupState | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [info, setInfo] = useState<EngineInfo | null>(null);
-  const [needsFirstRun, setNeedsFirstRun] = useState(false);
   const [tab, setTab] = useState<Tab>("create");
   const [regenerateTarget, setRegenerateTarget] = useState<LibraryEntry | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({ state: "idle" });
   const [libraryEntries, setLibraryEntries] = useState<LibraryEntry[]>([]);
   const [libraryCovers, setLibraryCovers] = useState<Record<string, string>>({});
   const [libraryLoaded, setLibraryLoaded] = useState(false);
   const [previewFolder, setPreviewFolder] = useState<string | null>(null);
-  const [libraryNoticeTitle, setLibraryNoticeTitle] = useState<string | null>(null);
-  const [libraryNoticeError, setLibraryNoticeError] = useState<string | null>(null);
+  /** The map open in My Maps; without one it shows them all. */
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  /** The map somebody wants to delete, until they say yes or no. */
+  const [doomed, setDoomed] = useState<LibraryEntry | null>(null);
 
   const loadedCoverPathsRef = useRef<Map<string, string>>(new Map());
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -52,6 +86,21 @@ export function App() {
 
   const queue = useQueue();
   const activeQueueCount = (queue.activeItem ? 1 : 0) + queue.waitingCount;
+
+  async function loadStartup() {
+    const state = await window.bsm?.getStartupState();
+    if (!state || !mountedRef.current) return;
+    setStartup(state);
+    setSettings(state.settings);
+    setInfo(state.info);
+  }
+
+  const setup = useSetup({
+    needsEngine: Boolean(startup?.needsEnginePack),
+    settings,
+    onInstalled: loadStartup,
+    onFolder: setSettings,
+  });
 
   useEffect(() => {
     mountedRef.current = true;
@@ -66,73 +115,42 @@ export function App() {
     let receivedLibraryUpdate = false;
     let coverSyncSeq = 0;
 
-    async function syncMissingCovers(list: LibraryEntry[], replaceAll = false) {
+    // Covers come one by one, so the first ones do not wait for the last.
+    async function syncMissingCovers(list: LibraryEntry[]) {
       const seq = ++coverSyncSeq;
-      const validIds = new Set(list.map((e) => e.id));
-      const entryCoverById = new Map(list.map((e) => [e.id, e.coverCachePath]));
-      const nextLoadedPaths = new Map<string, string>();
-      if (!replaceAll) {
-        for (const [id, coverPath] of loadedCoverPathsRef.current.entries()) {
-          if (validIds.has(id)) {
-            nextLoadedPaths.set(id, coverPath);
-          }
-        }
+      const paths = new Map(list.map((e) => [e.id, e.coverCachePath]));
+      const loaded = loadedCoverPathsRef.current;
+      for (const id of [...loaded.keys()]) {
+        if (!paths.get(id)) loaded.delete(id);
       }
-
-      const updates: Record<string, string> = {};
-      for (const item of list) {
-        if (!active || seq !== coverSyncSeq) return;
-        if (!item.coverCachePath) {
-          nextLoadedPaths.delete(item.id);
-          continue;
-        }
-        if (!replaceAll && nextLoadedPaths.get(item.id) === item.coverCachePath) {
-          continue;
-        }
+      setLibraryCovers((prev) =>
+        Object.fromEntries(Object.entries(prev).filter(([id]) => paths.get(id))),
+      );
+      for (const { id, coverCachePath } of list) {
+        if (!coverCachePath || loaded.get(id) === coverCachePath) continue;
         try {
-          const url = await window.bsm?.readCoverDataUrl?.(item.coverCachePath);
+          const url = await window.bsm?.readCoverDataUrl?.(coverCachePath);
           if (!active || seq !== coverSyncSeq) return;
-          if (url) {
-            nextLoadedPaths.set(item.id, item.coverCachePath);
-            updates[item.id] = url;
-          }
+          if (!url) continue;
+          loaded.set(id, coverCachePath);
+          setLibraryCovers((prev) => ({ ...prev, [id]: url }));
         } catch {
           // Ignore unreadable cover files.
         }
       }
-
-      if (!active || seq !== coverSyncSeq) return;
-      loadedCoverPathsRef.current = nextLoadedPaths;
-      setLibraryCovers((prev) => {
-        const next: Record<string, string> = {};
-        for (const [id, url] of Object.entries(prev)) {
-          if (validIds.has(id) && entryCoverById.get(id)) {
-            next[id] = url;
-          }
-        }
-        return { ...next, ...updates };
-      });
     }
 
-    window.bsm?.getStartupState().then((state) => {
-      if (!active) return;
-      setStartup(state);
-      setSettings(state.settings);
-      setInfo(state.info);
-      setNeedsFirstRun(state.needsEnginePack || !state.settings.customLevels);
-    });
+    void loadStartup();
 
     window.bsm
       ?.listLibrary?.()
-      .then(async (list) => {
+      .then((list) => {
         if (!active || receivedLibraryUpdate) return;
         setLibraryEntries(list);
-        await syncMissingCovers(list, true);
-        if (active && !receivedLibraryUpdate) {
-          setLibraryLoaded(true);
-        }
+        void syncMissingCovers(list);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => active && setLibraryLoaded(true));
 
     const unsubLibrary = window.bsm?.onLibraryChanged?.((list) => {
       if (!active) return;
@@ -153,28 +171,73 @@ export function App() {
     };
   }, []);
 
-  function dismissLibraryNotice() {
-    if (noticeTimerRef.current) {
-      clearTimeout(noticeTimerRef.current);
-      noticeTimerRef.current = null;
-    }
-    setLibraryNoticeTitle(null);
-    setLibraryNoticeError(null);
+  function dismissNotice() {
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = null;
+    setNotice(null);
   }
 
-  function showLibraryQueuedNotice(title: string) {
-    setLibraryNoticeError(null);
-    setLibraryNoticeTitle(title);
-    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
-    noticeTimerRef.current = setTimeout(() => {
-      if (!mountedRef.current) return;
-      setLibraryNoticeTitle(null);
-      noticeTimerRef.current = null;
-    }, NOTICE_TIMEOUT_MS);
+  function show(next: Notice) {
+    dismissNotice();
+    setNotice(next);
+    if (!next.alert) noticeTimerRef.current = setTimeout(() => setNotice(null), NOTICE_TIMEOUT_MS);
   }
+
+  function openMap(id: string) {
+    dismissNotice();
+    setFresh((prev) => new Set([...prev].filter((other) => other !== id)));
+    setOpenId(id);
+    setTab("library");
+  }
+
+  useEffect(() => {
+    // Nobody sees the preview in the tray, but its music would go on.
+    const unsubHidden = window.bsm?.onHidden?.(() => setPreviewFolder(null));
+    const unsubOpen = window.bsm?.onOpenMap?.((id) => {
+      setPreviewFolder(null);
+      openMap(id);
+    });
+    return () => {
+      unsubHidden?.();
+      unsubOpen?.();
+    };
+  }, []);
+
+  // A map that has just been finished is new in My Maps, and says so unless the queue is open.
+  const statuses = useRef(new Map<string, QueueItem["status"]>());
+  useEffect(() => {
+    for (const item of queue.items) {
+      const before = statuses.current.get(item.id);
+      const entry = item.entry;
+      if (!before || before === item.status || item.status !== "done" || !entry) continue;
+      setFresh((prev) => new Set(prev).add(entry.id));
+      if (tab === "queue" || previewFolder) continue;
+      show({
+        text: entry.title,
+        detail: EN.queue.readyNotice,
+        cover: <Thumb src={item.thumbnailUrl} />,
+        action: EN.queue.open,
+        onAction: () => openMap(entry.id),
+      });
+    }
+    statuses.current = new Map(queue.items.map((item) => [item.id, item.status]));
+  }, [queue.items]);
+
+  // The preview covers the window: nothing behind it has to be drawn.
+  useEffect(() => {
+    pauseFrames(Boolean(previewFolder));
+    return () => pauseFrames(false);
+  }, [previewFolder]);
+
+  const opened = tab === "library" ? libraryEntries.find((e) => e.id === openId) : undefined;
+  useEffect(() => {
+    if (!opened || previewFolder || menu || doomed) return;
+    const back = (e: KeyboardEvent) => e.key === "Escape" && setOpenId(null);
+    window.addEventListener("keydown", back);
+    return () => window.removeEventListener("keydown", back);
+  }, [opened, previewFolder, menu, doomed]);
 
   async function handleImmediateRegenerate(entry: LibraryEntry) {
-    setLibraryNoticeError(null);
     try {
       await queue.actions.enqueue({
         sourceType: "cached",
@@ -183,302 +246,295 @@ export function App() {
         artist: entry.artist || "Unknown",
         coverPath: entry.coverCachePath,
         thumbnailUrl: libraryCovers[entry.id] ?? null,
-        config: {
-          ...entry.config,
-          mode: "custom",
-        },
+        config: finalizeConfig(entry.config),
         regenerateId: entry.id,
       });
       if (mountedRef.current) {
-        showLibraryQueuedNotice(entry.title);
+        show({
+          text: EN.queue.addedNotice(entry.title),
+          action: EN.queue.viewQueue,
+          onAction: () => goTo("queue"),
+        });
       }
     } catch (err) {
       if (mountedRef.current) {
-        setLibraryNoticeTitle(null);
-        setLibraryNoticeError(formatErrorEn(extractErrorCode(err)));
+        show({ text: formatErrorEn(extractErrorCode(err)), alert: true });
       }
     }
   }
 
-  const viewKey = !startup || !settings ? "splash" : needsFirstRun ? "first-run" : "main";
+  function goTo(next: Tab) {
+    dismissNotice();
+    if (next !== "library") leaveWall();
+    setOpenId(null);
+    setTab(next);
+  }
 
-  const queueTabBadge =
-    activeQueueCount > 0 || queue.failedCount > 0 ? (
-      <span className="inline-flex items-center gap-1 ml-0.5">
-        {activeQueueCount > 0 && (
-          <span
-            data-testid="queue-tab-count"
-            className={cn(
-              "rounded-full px-1.5 py-0 text-[10px] font-mono font-semibold tabular-nums leading-4",
-              tab === "queue"
-                ? "bg-white/20 text-white"
-                : "bg-blue-500/20 text-blue-300 border border-blue-500/35",
-            )}
-          >
-            {activeQueueCount}
-          </span>
-        )}
-        {queue.failedCount > 0 && (
-          <span
-            data-testid="queue-tab-failed-dot"
-            aria-hidden="true"
-            className="h-2 w-2 rounded-full bg-red-400"
-          />
-        )}
-      </span>
-    ) : undefined;
+  async function deleteMap(entry: LibraryEntry) {
+    setDoomed(null);
+    try {
+      const left = await window.bsm.deleteLibraryEntry(entry.id);
+      setLibraryEntries(left);
+      // The app keeps a map that is being made again.
+      if (left.some((e) => e.id === entry.id)) throw new Error("kept");
+      setOpenId((id) => (id === entry.id ? null : id));
+    } catch {
+      show({ text: EN.library.deleteFailed, alert: true });
+    }
+  }
+
+  function askToDelete(entry: LibraryEntry, immediate?: boolean) {
+    if (immediate) void deleteMap(entry);
+    else setDoomed(entry);
+  }
+
+  async function exportZip(folder: string, title: string) {
+    try {
+      await window.bsm.exportMapZip(folder, title);
+      show({ text: EN.library.exportedSuccess });
+    } catch (err) {
+      const code = extractErrorCode(err);
+      if (code !== "cancelled") show({ text: formatErrorEn(code), alert: true });
+    }
+  }
+
+  async function openInArcViewer(folder: string) {
+    try {
+      await window.bsm.openInArcViewer(folder);
+      show({ text: EN.library.openInArcViewer, detail: EN.library.arcViewerOpened });
+    } catch {
+      show({ text: EN.library.arcViewerFailed, alert: true });
+    }
+  }
+
+  /** What a right click on a map offers; the same map can be on every page. */
+  function mapMenu(e: React.MouseEvent, entry: LibraryEntry) {
+    const L = EN.library;
+    const { folder, title } = entry;
+    setMenu(
+      menuAt(e, [
+        ...(opened?.id === entry.id
+          ? []
+          : [{ label: L.openMap, icon: <LayoutGrid />, onSelect: () => openMap(entry.id) }]),
+        { label: L.preview, icon: <Play />, onSelect: () => setPreviewFolder(folder) },
+        { label: L.regenerate, icon: <RefreshCw />, onSelect: () => regenerate(entry) },
+        null,
+        { label: L.openInArcViewer, icon: <ExternalLink />, onSelect: () => void openInArcViewer(folder) },
+        { label: L.exportZip, icon: <Download />, onSelect: () => void exportZip(folder, title) },
+        { label: L.openFolder, icon: <FolderOpen />, onSelect: () => void window.bsm.openPath(folder) },
+        null,
+        { label: L.delete, icon: <Trash2 />, danger: true, onSelect: () => setDoomed(entry) },
+      ]),
+    );
+  }
+
+  function queueMenu(e: React.MouseEvent, item: QueueItem) {
+    const Q = EN.queue;
+    const { cancel, retry, move } = queue.actions;
+    if (item.status === "done") {
+      const entry = libraryEntries.find((other) => other.id === item.entry?.id);
+      if (entry) mapMenu(e, entry);
+      return;
+    }
+    if (item.status === "waiting") {
+      const waiting = queue.items.filter((other) => other.status === "waiting");
+      const place = waiting.findIndex((other) => other.id === item.id);
+      setMenu(
+        menuAt(e, [
+          { label: Q.moveUp, icon: <ArrowUp />, disabled: place === 0, onSelect: () => void move(item.id, "up") },
+          {
+            label: Q.moveDown,
+            icon: <ArrowDown />,
+            disabled: place === waiting.length - 1,
+            onSelect: () => void move(item.id, "down"),
+          },
+          null,
+          { label: Q.remove, icon: <X />, danger: true, onSelect: () => void cancel(item.id) },
+        ]),
+      );
+      return;
+    }
+    const over = item.status === "failed" || item.status === "cancelled";
+    setMenu(
+      menuAt(e, [
+        over
+          ? { label: Q.retry, icon: <RotateCcw />, onSelect: () => void retry(item.id) }
+          : {
+              label: EN.common.cancel,
+              icon: <X />,
+              danger: true,
+              disabled: Boolean(item.cancelling),
+              onSelect: () => void cancel(item.id),
+            },
+      ]),
+    );
+  }
+
+  function songMenu(e: React.MouseEvent, item: YouTubeItem, pick: () => void) {
+    const S = EN.wizard.song;
+    setMenu(
+      menuAt(e, [
+        { label: S.pick, icon: <Check />, onSelect: pick },
+        {
+          label: S.openOnYouTube,
+          icon: <ExternalLink />,
+          onSelect: () => void window.bsm.openExternalUrl(item.url),
+        },
+      ]),
+    );
+  }
+
+  function regenerate(entry: LibraryEntry, immediate?: boolean) {
+    if (immediate) {
+      void handleImmediateRegenerate(entry);
+    } else {
+      leaveWall();
+      setRegenerateTarget(entry);
+      setTab("create");
+    }
+  }
+
+  if (!startup || !settings) {
+    return (
+      <>
+        <Splash key="splash" />
+      </>
+    );
+  }
 
   return (
-    <div className="h-screen overflow-hidden bg-zinc-950 bg-[radial-gradient(ellipse_80%_45%_at_50%_0%,rgba(39,39,42,0.28),transparent)] text-zinc-100 flex flex-col">
-      <AnimatePresence mode="wait">
-        {viewKey === "splash" && (
-          <motion.div
-            key="splash"
-            initial={{ opacity: 0, scale: 0.97 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.985 }}
-            transition={{ duration: 0.22, ease: "easeOut" }}
-            className="h-full w-full flex flex-col items-center justify-center gap-7 px-6"
-          >
-            <motion.div
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.28, ease: "easeOut" }}
-              className="flex items-center gap-4"
+    <>
+      <Splash key="splash" ready />
+      <Shell>
+        <TopBar
+          tab={tab}
+          bpm={(opened ?? libraryEntries[0])?.bpm}
+          queued={activeQueueCount}
+          failed={queue.failedCount > 0}
+          onTab={goTo}
+          logoTitle={GITHUB_REPO_URL}
+          onLogo={() => window.bsm?.openExternalUrl?.(GITHUB_REPO_URL)}
+        >
+          {info && !info.cuda_available && (
+            <span className="cpu" title={EN.settings.cpuBanner}>
+              <Cpu />
+              {EN.settings.cpuBadge}
+            </span>
+          )}
+          {updateStatus.state === "downloaded" && (
+            <button
+              type="button"
+              className="btn small"
+              title={EN.updateBanner.ready}
+              onClick={() => window.bsm.installUpdate()}
             >
-              <img
-                src={appIcon}
-                alt={EN.appName}
-                className="h-16 w-16 rounded-2xl shadow-xl shadow-black/60"
-              />
-              <div>
-                <div className="text-2xl font-semibold tracking-tight text-zinc-100">
-                  {EN.appName}
-                </div>
-                <div className="text-sm text-zinc-400">{EN.common.startingEngine}</div>
-              </div>
-            </motion.div>
-            <EngineForgeAnimation />
-          </motion.div>
+              {EN.updateBanner.action}
+            </button>
+          )}
+          <SettingsButton
+            updateState={updateStatus.state}
+            current={tab === "settings"}
+            onClick={() => goTo("settings")}
+          />
+        </TopBar>
+
+        <Wizard
+          hidden={tab !== "create"}
+          setup={setup}
+          regenerateTarget={regenerateTarget}
+          regenerateCover={regenerateTarget ? libraryCovers[regenerateTarget.id] : null}
+          environments={info?.environments}
+          palettes={info?.palettes}
+          library={libraryLoaded ? libraryEntries : undefined}
+          covers={libraryCovers}
+          queued={activeQueueCount}
+          onOpenMap={(entry) => openMap(entry.id)}
+          onClearRegenerate={() => setRegenerateTarget(null)}
+          onGoToQueue={() => goTo("queue")}
+          onMapMenu={mapMenu}
+          onSongMenu={songMenu}
+        />
+
+        {tab === "queue" && (
+          <QueuePanel
+            items={queue.items}
+            entries={libraryEntries}
+            palettes={info?.palettes}
+            onCancel={(id) => void queue.actions.cancel(id)}
+            onRetry={(id) => void queue.actions.retry(id)}
+            onMove={(id, dir) => void queue.actions.move(id, dir)}
+            onClearFinished={() => void queue.actions.clearFinished()}
+            onPreview={setPreviewFolder}
+            onRegenerate={regenerate}
+            onGoToCreate={() => goTo("create")}
+            onMenu={queueMenu}
+          />
         )}
 
-        {viewKey === "first-run" && startup && (
-          <motion.div
-            key="first-run"
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.22, ease: "easeOut" }}
-            className="h-full w-full"
-          >
-            <FirstRun
-              startup={startup}
-              onComplete={(nextSettings, nextInfo) => {
-                setSettings(nextSettings);
-                if (nextInfo) setInfo(nextInfo);
-                setNeedsFirstRun(false);
-              }}
+        {tab === "library" &&
+          (opened ? (
+            <MapView
+              key={opened.id}
+              entry={opened}
+              cover={libraryCovers[opened.id]}
+              palettes={info?.palettes}
+              onBack={() => setOpenId(null)}
+              onPreview={setPreviewFolder}
+              onRegenerate={regenerate}
+              onDelete={askToDelete}
+              onMenu={mapMenu}
             />
-          </motion.div>
-        )}
-
-        {viewKey === "main" && startup && settings && (
-          <motion.div
-            key="main"
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.22, ease: "easeOut" }}
-            className="h-full w-full flex flex-col"
-          >
-            <header className="shrink-0 border-b border-zinc-800/80 bg-zinc-950/90 px-6 py-2.5 flex items-center justify-between gap-4">
-              <div className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => window.bsm?.openExternalUrl?.(GITHUB_REPO_URL)}
-                  title={GITHUB_REPO_URL}
-                  className="flex items-center gap-2.5 rounded-xl py-0.5 pr-1.5 hover:opacity-85 transition-opacity cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-                >
-                  <img
-                    src={appIcon}
-                    alt={EN.appName}
-                    className="h-8 w-8 rounded-lg shadow-sm"
-                  />
-                  <div className="flex items-baseline gap-2">
-                    <span className="font-semibold tracking-tight text-zinc-100">
-                      {EN.appName}
-                    </span>
-                    <span className="text-[11px] font-mono text-zinc-500 hidden sm:inline">
-                      v{startup.appVersion}
-                    </span>
-                  </div>
-                </button>
-                {info && !info.cuda_available && (
-                  <Badge variant="amber">
-                    <Cpu className="h-3 w-3" />
-                    {EN.settings.devices.cpu}
-                  </Badge>
-                )}
-              </div>
-
-              <nav className="flex items-center gap-2">
-                <SegmentedControl
-                  size="sm"
-                  value={tab}
-                  onChange={setTab}
-                  options={[
-                    {
-                      value: "create",
-                      label: EN.nav.create,
-                      icon: <PlusCircle className="h-3.5 w-3.5" />,
-                    },
-                    {
-                      value: "queue",
-                      label: EN.nav.queue,
-                      icon: <ListOrdered className="h-3.5 w-3.5" />,
-                      badge: queueTabBadge,
-                    },
-                    {
-                      value: "library",
-                      label: EN.nav.library,
-                      icon: <FolderHeart className="h-3.5 w-3.5" />,
-                    },
-                  ]}
-                />
-
-                <SettingsButton
-                  updateState={updateStatus.state}
-                  onClick={() => setSettingsOpen(true)}
-                />
-              </nav>
-            </header>
-
-            {updateStatus.state === "downloaded" && (
-              <div className="shrink-0 bg-blue-600/20 border-b border-blue-500/30 px-6 py-2 flex items-center justify-between text-xs text-blue-200">
-                <span>{EN.updateBanner.ready}</span>
-                <Button size="sm" onClick={() => window.bsm.installUpdate()}>
-                  {EN.updateBanner.action}
-                </Button>
-              </div>
-            )}
-
-            <main className="flex-1 min-h-0 flex flex-col max-w-4xl w-full mx-auto px-6 py-5 overflow-hidden">
-              {tab === "library" && libraryNoticeTitle && (
-                <QueueAddedNotice
-                  title={libraryNoticeTitle}
-                  className="mb-3"
-                  onViewQueue={() => {
-                    dismissLibraryNotice();
-                    setTab("queue");
-                  }}
-                  onDismiss={dismissLibraryNotice}
-                />
-              )}
-
-              {tab === "library" && libraryNoticeError && (
-                <div
-                  role="alert"
-                  className="shrink-0 mb-3 flex items-center justify-between gap-3 rounded-xl bg-red-500/10 border border-red-500/30 px-3.5 py-2 text-xs text-red-200"
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <AlertTriangle className="h-4 w-4 text-red-400 shrink-0" />
-                    <span className="truncate">{libraryNoticeError}</span>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label={EN.common.close}
-                    onClick={dismissLibraryNotice}
-                    className="rounded p-1 text-red-300/80 hover:text-red-100 hover:bg-red-500/20 transition-colors cursor-pointer"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              )}
-
-              {tab === "create" && (
-                <Wizard
-                  regenerateTarget={regenerateTarget}
-                  onClearRegenerate={() => setRegenerateTarget(null)}
-                  onGoToQueue={() => setTab("queue")}
-                />
-              )}
-
-              {tab === "queue" && (
-                <QueuePanel
-                  items={queue.items}
-                  onCancel={(id) => {
-                    void queue.actions.cancel(id);
-                  }}
-                  onRetry={(id) => {
-                    void queue.actions.retry(id);
-                  }}
-                  onMove={(id, dir) => {
-                    void queue.actions.move(id, dir);
-                  }}
-                  onClearFinished={() => {
-                    void queue.actions.clearFinished();
-                  }}
-                  onPreview={(folder) => setPreviewFolder(folder)}
-                  onGoToCreate={() => setTab("create")}
-                />
-              )}
-
-              {tab === "library" && (
-                <LibraryView
-                  initialEntries={libraryEntries}
-                  initialCovers={libraryCovers}
-                  initialLoaded={libraryLoaded}
-                  onEntriesChanged={(next) => {
-                    setLibraryEntries(next);
-                    setLibraryLoaded(true);
-                  }}
-                  onCoversChanged={(next) => {
-                    setLibraryCovers(next);
-                  }}
-                  onPreview={(folder) => setPreviewFolder(folder)}
-                  onRegenerate={(entry, immediate) => {
-                    if (immediate) {
-                      void handleImmediateRegenerate(entry);
-                    } else {
-                      setRegenerateTarget(entry);
-                      setTab("create");
-                    }
-                  }}
-                  onGoToCreate={() => setTab("create")}
-                />
-              )}
-            </main>
-
-            {tab !== "queue" && (
-              <QueueStatusBar
-                items={queue.items}
-                onOpenQueue={() => setTab("queue")}
-                onCancelActive={(id) => {
-                  void queue.actions.cancel(id);
-                }}
-              />
-            )}
-
-            {previewFolder && (
-              <MapViewer
-                folder={previewFolder}
-                onClose={() => setPreviewFolder(null)}
-                onSwitchFolder={(nextFolder) => setPreviewFolder(nextFolder)}
-              />
-            )}
-
-            <SettingsModal
-              open={settingsOpen}
-              settings={settings}
-              info={info}
-              appVersion={startup.appVersion}
-              updateStatus={updateStatus}
-              onClose={() => setSettingsOpen(false)}
-              onSettingsSaved={(next) => setSettings(next)}
+          ) : (
+            <LibraryView
+              entries={libraryEntries}
+              covers={libraryCovers}
+              loaded={libraryLoaded}
+              fresh={fresh}
+              palettes={info?.palettes}
+              onOpen={(entry) => openMap(entry.id)}
+              onMenu={mapMenu}
+              onPreview={setPreviewFolder}
+              onGoToCreate={() => goTo("create")}
             />
-          </motion.div>
+          ))}
+
+        {tab === "settings" && (
+          <SettingsView
+            settings={settings}
+            info={info}
+            appVersion={startup.appVersion}
+            updateStatus={updateStatus}
+            onSettingsSaved={(next) => setSettings(next)}
+          />
         )}
-      </AnimatePresence>
-    </div>
+
+        {/* An open map needs the whole panel for itself. */}
+        {tab !== "queue" && !opened && (
+          <QueueStatusBar items={queue.items} onOpenQueue={() => goTo("queue")} />
+        )}
+        {setup && tab !== "create" && !opened && <SetupStrip setup={setup} />}
+        {notice && <Toast key={notice.text} {...notice} onDismiss={dismissNotice} />}
+        {menu && <Menu {...menu} onClose={closeMenu} />}
+        {doomed && (
+          <ConfirmDelete
+            title={doomed.title}
+            cover={libraryCovers[doomed.id]}
+            onCancel={() => setDoomed(null)}
+            onConfirm={() => void deleteMap(doomed)}
+          />
+        )}
+      </Shell>
+
+      {previewFolder && (
+        <div className="text-base">
+          <MapViewer
+            folder={previewFolder}
+            onClose={() => setPreviewFolder(null)}
+            onSwitchFolder={(nextFolder) => setPreviewFolder(nextFolder)}
+          />
+        </div>
+      )}
+    </>
   );
 }
 

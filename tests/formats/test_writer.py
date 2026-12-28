@@ -6,6 +6,7 @@ import pytest
 from bsmaker.formats.model import Arc, Bomb, Chain, LightEvent, Note, Obstacle
 from bsmaker.formats.reader import read_map
 from bsmaker.formats.writer import LevelData, write_map, write_map_multi
+from bsmaker.looks import PALETTES
 
 AUDIO = Path(__file__).parent.parent / "fixtures" / "maps" / "v2_basic" / "song.egg"
 GOLDEN = Path(__file__).parent.parent / "fixtures" / "writer_golden"  # written by the pre-Plan-4 writer
@@ -149,6 +150,45 @@ def test_multi_level_roundtrip_with_layers(tmp_path):
     assert by["Easy"].layers.bombs == () and by["Easy"].njs == 10.0
 
 
+def test_palette_is_written_like_in_real_maps(tmp_path):
+    pal = PALETTES[0]
+    folder = write_map_multi(tmp_path / "BSM - c", title="T", artist="A", bpm=120.0,
+                             levels=[_expert(), _easy()], environment="NiceEnvironment",
+                             audio_src=AUDIO, colors=pal)
+    info = json.loads((folder / "Info.dat").read_text(encoding="utf-8"))
+    assert info["_version"] == "2.1.0"
+    assert info["_environmentName"] == "NiceEnvironment"
+    assert info["_environmentNames"] == ["NiceEnvironment"]
+    (entry,) = info["_colorSchemes"]
+    assert entry["useOverride"] is True
+    scheme = entry["colorScheme"]
+    assert scheme.pop("colorSchemeId") == f"BSM-{pal.id}"
+    expected = {
+        "saberAColor": ("_colorLeft", pal.left), "saberBColor": ("_colorRight", pal.right),
+        "environmentColor0": ("_envColorLeft", pal.env_left),
+        "environmentColor1": ("_envColorRight", pal.env_right),
+        "obstaclesColor": ("_obstacleColor", pal.wall),
+        "environmentColor0Boost": ("_envColorLeftBoost", pal.boost_left),
+        "environmentColor1Boost": ("_envColorRightBoost", pal.boost_right),
+    }
+    assert scheme == {k: {"r": c[0], "g": c[1], "b": c[2], "a": 1} for k, (_, c) in expected.items()}
+    for bm in info["_difficultyBeatmapSets"][0]["_difficultyBeatmaps"]:
+        assert bm["_beatmapColorSchemeIdx"] == 0 and bm["_environmentNameIdx"] == 0
+        assert bm["_customData"] == {k: {"r": c[0], "g": c[1], "b": c[2]} for k, c in expected.values()}
+    m = read_map(folder, layers=True)
+    assert m.environment == "NiceEnvironment" and m.problems == () and m.requirements == ()
+    assert [d.rank for d in m.difficulties] == ["Easy", "Expert"]
+
+
+def test_arc_multipliers_roundtrip_and_default_to_int(tmp_path):
+    arcs = [Arc(**_A), Arc(**{**_A, "time_s": 1.5, "mu": 0.5, "tmu": 0.0})]
+    folder = _multi(tmp_path, [LevelData("Expert", 16.0, 0.0, [], arcs=arcs)])
+    text = (folder / "ExpertStandard.dat").read_text(encoding="utf-8")
+    assert '"mu": 1, ' in text and '"tmu": 1, ' in text
+    lay = read_map(folder, layers=True).difficulties[0].layers
+    assert [(a.mu, a.tmu) for a in lay.arcs] == [(1.0, 1.0), (0.5, 0.0)]
+
+
 def test_object_beats_are_ignored(tmp_path):
     lv = LevelData("Expert", 16.0, 0.0, [], bombs=[Bomb(1.0, 99.0, 1, 1)])
     folder = write_map_multi(tmp_path / "BSM - b", title="T", artist="A", bpm=60.0, levels=[lv],
@@ -206,6 +246,9 @@ _NAN, _INF = float("nan"), float("inf")
     ({"arcs": [Arc(**{**_A, "td": -1})]}, "arc 0"),
     ({"arcs": [Arc(**{**_A, "tail_time_s": _NAN})]}, "arc 0"),
     ({"arcs": [Arc(**_A), Arc(**{**_A, "time_s": -1.0})]}, "arc 1"),
+    ({"arcs": [Arc(**{**_A, "mu": -0.1})]}, "arc 0"),
+    ({"arcs": [Arc(**{**_A, "tmu": 2.1})]}, "arc 0"),
+    ({"arcs": [Arc(**{**_A, "mu": float("nan")})]}, "arc 0"),
     ({"chains": [Chain(**{**_C, "d": 9})]}, "chain 0"),
     ({"chains": [Chain(**{**_C, "segments": 0})]}, "chain 0"),
     ({"chains": [Chain(**{**_C, "squish": 0.0})]}, "chain 0"),

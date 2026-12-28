@@ -325,6 +325,11 @@ describe("QueueManager", () => {
     await waitFor(() => qm.getItems()[0]?.status === "done");
     expect(h.trashed).toEqual([oldFolder]);
     expect((await h.libraryStore.get("regen-1"))?.title).toBe("NewMap");
+    // Saved configs without colors are sent to the engine as "auto".
+    expect(engine.request).toHaveBeenCalledWith(
+      "generate",
+      expect.objectContaining({ colors: "auto" }),
+    );
 
     shouldFail = true;
     await qm.enqueue({
@@ -1133,7 +1138,7 @@ rl.on("line", (line) => {
     expect(engine.request).toHaveBeenCalledTimes(1);
   });
 
-  it("maps missing local audio ENOENT to not_found and rejects enqueue without customLevels", async () => {
+  it("maps missing local audio ENOENT to not_found and takes a map before there is a customLevels folder", async () => {
     const hNoLevels = await createTestHarness({ customLevels: "" });
     const qmNoLevels = new QueueManager({
       filePath: hNoLevels.queueFilePath,
@@ -1145,6 +1150,7 @@ rl.on("line", (line) => {
       logger: hNoLevels.logger,
     });
     await qmNoLevels.init();
+    await qmNoLevels.pause();
     await expect(
       qmNoLevels.enqueue({
         sourceType: "file",
@@ -1154,7 +1160,7 @@ rl.on("line", (line) => {
         coverPath: null,
         config: BASE_CONFIG,
       }),
-    ).rejects.toMatchObject({ code: "not_found" });
+    ).resolves.toMatchObject({ status: "waiting" });
 
     const h = await createTestHarness();
     const qm = new QueueManager({
@@ -1292,8 +1298,8 @@ rl.on("line", (line) => {
     const settingsStore = {
       load: vi.fn(async () => {
         loadCalls++;
-        // Call 1 is enqueue(); Call 2 is inside executeItem() for the first item.
-        if (loadCalls === 2) {
+        // The first call is inside executeItem() for the first item.
+        if (loadCalls === 1) {
           settingsLoadStarted();
           await new Promise<void>((r) => {
             releaseSettingsLoad = r;
@@ -1618,14 +1624,16 @@ rl.on("line", (line) => {
     const renameStartedP = new Promise<void>((r) => {
       renameStarted = r;
     });
+    // One gate for every write: the one of the finished map may still be under way here.
     let releaseRename!: () => void;
+    const released = new Promise<void>((r) => {
+      releaseRename = r;
+    });
     const origRename = fs.rename.bind(fs);
     const renameSpy = vi.spyOn(fs, "rename").mockImplementation(async (oldPath, newPath) => {
       if (String(newPath) === h.queueFilePath) {
         renameStarted();
-        await new Promise<void>((r) => {
-          releaseRename = r;
-        });
+        await released;
       }
       return origRename(oldPath, newPath);
     });

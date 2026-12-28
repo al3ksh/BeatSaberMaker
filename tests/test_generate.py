@@ -28,6 +28,8 @@ from bsmaker.models.timing.decode import LoadedTiming
 from bsmaker.models.timing.model import TimingConfig, TimingModel
 from bsmaker.playability.checker import Violation, check
 from bsmaker.playability.config import PlayabilityConfig
+from bsmaker.dodges import DodgeResult
+from bsmaker.shows import ShowResult
 from bsmaker.playability.layers import check_layers
 
 STATS = {
@@ -430,9 +432,9 @@ def test_auto_ornaments_level_and_per_level_ornaments(models, tmp_path):
     )
     by_rank = {lv.rank: lv for lv in res.levels}
     assert by_rank["Easy"].n_arcs > 0 and by_rank["Easy"].n_chains > 0
-    # ExpertPlus is > 7.0 nps -> auto ornaments level 0 (both ornaments and shared decor)
+    # ExpertPlus is > 7.0 nps -> auto ornaments level 0
     assert by_rank["ExpertPlus"].n_arcs == 0 and by_rank["ExpertPlus"].n_chains == 0
-    assert res.n_walls == 0 and res.n_bombs == 0
+    assert res.n_walls > 0  # but dense maps keep some walls
 
 
 def test_generate_map_validation_errors(models, tmp_path):
@@ -459,6 +461,23 @@ def test_generate_map_validation_errors(models, tmp_path):
         generate_map(audio, nps=3.0, lights=4, **base)
     with pytest.raises(ValueError):
         generate_map(audio, nps=3.0, flow=4, **base)
+
+
+def test_auto_look_is_resolved_and_written(models, tmp_path):
+    from bsmaker.looks import resolve_look, song_key
+
+    audio = write_audio(tmp_path / "a.wav")
+    env, pal = resolve_look(song_key(audio), "auto", "auto")
+    res = _gen(models, audio, tmp_path / "out", environment="auto", colors="auto")
+    assert (res.environment, res.colors) == (env, pal.id)
+    info = json.loads((res.folder / "Info.dat").read_text(encoding="utf-8"))
+    assert info["_environmentName"] == env
+    assert info["_colorSchemes"][0]["colorScheme"]["colorSchemeId"] == f"BSM-{pal.id}"
+
+    plain = _gen(models, audio, tmp_path / "plain")
+    assert (plain.environment, plain.colors) == ("DefaultEnvironment", "default")
+    with pytest.raises(ValueError, match="unknown colors"):
+        _gen(models, audio, tmp_path / "bad", colors="nope")
 
 
 def test_lights_rules_flag_and_check_layers_guard(models, tmp_path, monkeypatch):
@@ -495,6 +514,11 @@ def test_multi_level_decor_is_generated_per_level(models, tmp_path, monkeypatch)
         return obs, bombs, rep
 
     monkeypatch.setattr(G, "generate_decor", fake_decor)
+    monkeypatch.setattr(  # shows in breaks would add walls of their own
+        G, "add_shows", lambda *a, arcs, chains, obstacles, bombs, **k: ShowResult(arcs, obstacles, bombs))
+    monkeypatch.setattr(G, "add_motifs", lambda *a, obstacles, **k: (obstacles, 0))
+    monkeypatch.setattr(G, "add_outer_walls", lambda *a, **k: ([], {}))
+    monkeypatch.setattr(G, "add_dodges", lambda *a, obstacles, bombs, **k: DodgeResult(obstacles, bombs))
     res = generate_map(
         audio, levels=("Easy", "ExpertPlus"), styles=("tech",), seed=1,
         out_dir=tmp_path / "out", timing=models[0], pattern=models[1],
@@ -740,3 +764,63 @@ def test_moving_beat_that_does_not_flatten_falls_back(models, tmp_path, monkeypa
     monkeypatch.setattr(G, "follow_beat", lambda audio: Warp(clock, clock, 120.0))
     res = _gen(models, write_audio(tmp_path / "song.wav"), tmp_path / "out")
     assert not res.grid_steady and any("no steady beat" in w for w in res.warnings)
+
+
+def test_tempo_change_drops_a_bomb_that_lands_on_an_arc():
+    from types import SimpleNamespace
+
+    from bsmaker.formats.model import Arc
+    from bsmaker.playability.layers import bomb_on_arc
+
+    arc = Arc(10.0, 20.0, 0, 1, 1, 8, 12.0, 24.0, 1, 1, 8)
+    near, far = Bomb(12.16, 24.32, 1, 1), Bomb(14.0, 28.0, 1, 1)
+    assert not bomb_on_arc(near, [arc])
+    lv = SimpleNamespace(notes=[], bombs=[near, far], obstacles=[], arcs=[arc], chains=[], dodges=(), measured_nps=0.0, art=[])
+    warp = SimpleNamespace(to_song=lambda t: t / 1.15)  # the song runs faster here
+    G._to_song_time(lv, warp, 120.0)
+    assert [round(b.time_s, 3) for b in lv.bombs] == [round(14.0 / 1.15, 3)]
+
+
+def test_tempo_change_drops_chains_and_walls_that_stop_fitting():
+    from types import SimpleNamespace
+
+    from bsmaker.formats.model import Chain
+
+    notes = [Note(10.0, 20.0, 1, 0, 0, 1), Note(10.26, 20.52, 1, 0, 0, 0)]
+    chain = Chain(10.0, 20.0, 0, 1, 0, 1, 10.02, 20.04, 1, 0, 3, 1.0)
+    near, far = Obstacle(9.0, 18.0, 0.89, 1.78, 1, 0, 1, 5), Obstacle(12.0, 24.0, 1.0, 2.0, 0, 0, 1, 5)
+    assert check_layers(notes, Layers((), (near, far), (), (chain,), (), False, 0)) == []
+    lv = SimpleNamespace(notes=notes, bombs=[], obstacles=[near, far], arcs=[], chains=[chain], art=[],
+                         dodges=(), measured_nps=0.0)
+    warp = SimpleNamespace(to_song=lambda t: t / 1.15)
+    G._to_song_time(lv, warp, 120.0)
+    assert lv.chains == [] and [round(o.time_s, 3) for o in lv.obstacles] == [round(12.0 / 1.15, 3)]
+    layers = Layers((), tuple(lv.obstacles), (), tuple(lv.chains), (), False, 0)
+    assert check_layers(lv.notes, layers) == []
+
+
+def test_tempo_change_drops_a_dodge_phrase_as_a_whole():
+    from types import SimpleNamespace
+
+    from bsmaker.shows import Show
+
+    walls = [Obstacle(t, t * 2, 0.15, 0.3, x, 0, 1, 5) for t, x in ((20.0, 1), (21.0, 2), (22.0, 1), (40.0, 1), (41.0, 2))]
+    notes = [Note(20.89, 41.78, 2, 0, 1, 1)]  # 0.11 s before the second wall, too near once it runs faster
+    lv = SimpleNamespace(notes=notes, bombs=[], obstacles=walls, arcs=[], chains=[], measured_nps=0.0, art=[],
+                         dodges=(Show("dodge", "notes", 20.0, 22.15), Show("dodge", "notes", 40.0, 41.15)))
+    G._to_song_time(lv, SimpleNamespace(to_song=lambda t: t / 1.15), 120.0)
+    assert [round(o.time_s * 1.15) for o in lv.obstacles] == [40, 41]
+
+
+def test_group_environment_gets_group_lights(models, tmp_path):
+    audio = write_audio(tmp_path / "My Song.wav", seconds=30.0)
+    res = generate_map(
+        audio, nps=3.0, styles=("tech",), seed=2, out_dir=tmp_path / "out", timing=models[0],
+        pattern=models[1], mask_cfg=MASK, stats=STATS, device="cpu", lights=2,
+        environment="WeaveEnvironment", lights_rules=True,
+    )
+    diff = json.loads(next(res.folder.glob("*Standard.dat")).read_text(encoding="utf-8"))
+    assert diff["lightColorEventBoxGroups"] and diff["lightRotationEventBoxGroups"]
+    assert diff["basicBeatmapEvents"] and diff["useNormalEventsAsCompatibleEvents"] is False
+    m = read_map(res.folder, layers=True)
+    assert not m.problems and m.difficulties[0].layers.group_lighting
