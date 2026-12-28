@@ -59,7 +59,11 @@ export function Cover({
     () => (src || !sample ? null : blockCover(sample, { left, right })),
     [src, sample, left, right],
   );
-  if (src || own) return <img src={src || own!} alt={alt} draggable={false} />;
+  if (src || own) {
+    // Loaded the way its colours are read later: a copy cached without it would be refused then.
+    const shared = src?.startsWith("https://i.ytimg.com/") ? "anonymous" : undefined;
+    return <img src={src || own!} crossOrigin={shared} alt={alt} draggable={false} />;
+  }
   return (
     <svg viewBox="0 0 160 90" preserveAspectRatio="none" aria-hidden="true">
       <rect width="160" height="90" fill={left} />

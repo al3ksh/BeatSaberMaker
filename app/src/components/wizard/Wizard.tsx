@@ -211,6 +211,8 @@ export function Wizard({
 
     setSubmitting(true);
     setEnqueueError(null);
+    // Another song can be picked meanwhile: then this page is its page.
+    const stillHere = () => current.current === song.sourcePathOrUrl;
     const left = new Promise((resolve) => setTimeout(resolve, calm() ? 0 : LEAVE_MS));
 
     try {
@@ -228,16 +230,15 @@ export function Wizard({
         config: sent,
         regenerateId: regenerateTarget?.id,
       });
-      flyToQueue(root.current);
+      if (stillHere()) flyToQueue(root.current);
       await left;
-      // Another song was picked meanwhile: this page is its page now.
-      if (current.current !== song.sourcePathOrUrl) return;
+      if (!stillHere()) return;
       onClearRegenerate();
       setSong(EMPTY_SONG);
       setConfig(PACK_DEFAULT_CONFIG);
       onGoToQueue?.();
     } catch (err) {
-      setEnqueueError(formatErrorEn(extractErrorCode(err)));
+      if (stillHere()) setEnqueueError(formatErrorEn(extractErrorCode(err)));
     } finally {
       setSubmitting(false);
     }
