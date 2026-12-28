@@ -12,7 +12,7 @@ function isPlainFilename(name: unknown): name is string {
   );
 }
 
-async function findCaseInsensitiveFile(folder: string, name: unknown): Promise<string | null> {
+export async function findCaseInsensitiveFile(folder: string, name: unknown): Promise<string | null> {
   if (!isPlainFilename(name)) return null;
   const exact = path.join(folder, name);
   try {
@@ -31,7 +31,7 @@ async function findCaseInsensitiveFile(folder: string, name: unknown): Promise<s
   return null;
 }
 
-async function readJsonFile(filePath: string): Promise<Record<string, unknown>> {
+export async function readJsonFile(filePath: string): Promise<Record<string, unknown>> {
   const raw = await fsp.readFile(filePath, "utf8");
   const cleaned = raw.replace(/^\uFEFF/, "");
   const parsed: unknown = JSON.parse(cleaned);
@@ -66,13 +66,13 @@ const COLOR_KEYS: Array<[keyof MapColors, string, string]> = [
   ["envRightBoost", "environmentColor1Boost", "_envColorRightBoost"],
 ];
 
-function asObject(value: unknown): Record<string, unknown> | null {
+export function asObject(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
 }
 
-function parseRgb(value: unknown): MapRgb | null {
+export function parseRgb(value: unknown): MapRgb | null {
   const obj = asObject(value);
   if (!obj) return null;
   const channels = [obj.r, obj.g, obj.b];
@@ -102,7 +102,7 @@ function readColors(
   return Object.keys(colors).length > 0 ? colors : undefined;
 }
 
-const RANK_ORDER: Record<string, number> = {
+export const RANK_ORDER: Record<string, number> = {
   Easy: 1,
   Normal: 3,
   Hard: 5,
