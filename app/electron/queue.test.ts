@@ -1753,3 +1753,61 @@ rl.on("line", (line) => {
     expect(onLibraryChanged).not.toHaveBeenCalled();
   });
 });
+
+describe("QueueManager and the chosen game", () => {
+  const config = { ...BASE_CONFIG, environment: "GagaEnvironment", wallArt: true };
+
+  async function run(root: string | null) {
+    const customLevels = root ? path.join(root, "Beat Saber_Data", "CustomLevels") : undefined;
+    const h = await createTestHarness({ customLevels });
+    const params: Record<string, unknown>[] = [];
+    const engine = {
+      request: vi.fn(async (_cmd: string, sent?: Record<string, unknown>) => {
+        params.push(sent ?? {});
+        return makeGenerateOutput(h.customLevels, "Song");
+      }),
+      cancelActive: vi.fn(async () => {}),
+      stop: vi.fn(async () => {}),
+    };
+    const queue = new QueueManager({
+      filePath: h.queueFilePath,
+      tmpDownloadsRoot: h.tmpDownloadsRoot,
+      engine: engine as unknown as EngineManager,
+      settingsStore: h.settingsStore,
+      libraryStore: h.libraryStore,
+      trashItem: h.trashItem,
+      logger: h.logger,
+    });
+    await queue.enqueue({
+      sourceType: "file",
+      sourcePathOrUrl: h.audioFile,
+      title: "Song",
+      artist: "Artist",
+      coverPath: null,
+      config,
+    });
+    await waitFor(() => queue.getItems()[0]?.status === "done");
+    return { sent: params[0], saved: (await h.libraryStore.list())[0].config };
+  }
+
+  it("leaves out what the game cannot do and says which backgrounds it has", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "bsm-queue-game-"));
+    const bundles = path.join(root, "Beat Saber_Data", "StreamingAssets", "aa", "StandaloneWindows64");
+    await fs.mkdir(bundles, { recursive: true });
+    await fs.writeFile(path.join(bundles, "thefirstenvironment_scenes_all_1.bundle"), "");
+    const { sent, saved } = await run(root);
+    expect(sent).toMatchObject({
+      environment: "auto",
+      wall_art: false,
+      in_game: ["DefaultEnvironment"],
+    });
+    expect(saved).toMatchObject({ environment: "auto", wallArt: false });
+  });
+
+  it("changes nothing when the folder is not inside a game", async () => {
+    const { sent, saved } = await run(null);
+    expect(sent).toMatchObject({ environment: "GagaEnvironment", wall_art: true });
+    expect(sent).not.toHaveProperty("in_game");
+    expect(saved).toEqual(config);
+  });
+});

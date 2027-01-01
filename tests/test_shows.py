@@ -6,6 +6,7 @@ import pytest
 from bsmaker.audio.beats import felt_beat_s
 from bsmaker.formats.events import FRAMES_PER_SECOND
 from bsmaker.formats.model import Arc, Bomb, Chain, Layers, Note, Obstacle
+from bsmaker.formats.writer import LevelData, _validate
 from bsmaker.playability.layers import check_layers, wall_cells
 from bsmaker.shows import (
     _PATTERNS, _TUNNELS, MAX_STEP_S, MIN_BREAK_S, MIN_WALL_STEP_S, SHOW_SPACING_S, Show, Sound, _pattern_walls,
@@ -72,7 +73,7 @@ def test_middle_columns_stay_free_and_notes_have_room():
             assert not {x for x, _ in wall_cells(w)} & {1, 2}
             a, b = next(g for g in BREAKS if g[0] < w.time_s < g[1])
             assert w.time_s >= a + 0.45 - 1e-6 and w.time_s + w.duration_s <= b - 0.75 + 1e-6
-            assert -1 <= w.x and w.x + w.w <= 5 and w.y + w.h <= 5
+            assert -3 <= w.x and w.x + w.w <= 7 and w.y + w.h <= 5
         for q in r.bombs:
             assert q.x in (0, 3)
             a, b = next(g for g in BREAKS if g[0] < q.time_s < g[1])
@@ -293,3 +294,11 @@ def test_breaks_next_to_a_dodge_phrase_stay_empty():
     dodge = Show("dodge", "notes", 29.0, 33.0)
     for seed in range(10):
         assert all(s.end_s < 29.0 or s.start_s > 33.0 for s in run(song(BREAKS), mel(), seed=seed, keep_clear=[dodge]).shows)
+
+
+def test_every_show_can_be_written(tmp_path):
+    """The writer refuses walls outside its range: a pattern must never stop a map from being made."""
+    shapes = {(w.x, w.y, w.w, w.h) for _, r in results() for w in r.obstacles}
+    assert min(s[0] for s in shapes) < -1  # the wide ones are in it
+    walls = [Obstacle(4.0 + k, 8.0 + 2 * k, 0.5, 1.0, *s) for k, s in enumerate(sorted(shapes))]
+    _validate(LevelData("Expert", 16.0, 0.0, [note(1.0, 0)], obstacles=walls))

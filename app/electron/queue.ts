@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { EngineError, type EngineManager } from "./engineManager";
+import { fitToGame, gameEnvironmentIds, inspectGame } from "./game";
 import type { LibraryStore } from "./library";
 import type { AppLogger } from "./logger";
 import { atomicWriteJson, type SettingsStore } from "./store";
@@ -530,7 +531,10 @@ export class QueueManager {
       }
       this.checkAborted();
 
-      const cfg = item.request.config;
+      const game = await inspectGame(settings.customLevels);
+      this.checkAborted();
+      const cfg = fitToGame(item.request.config, game);
+      const inGame = gameEnvironmentIds(game);
       const levels =
         cfg.mode === "pack"
           ? cfg.levels ?? DEFAULT_PACK_LEVELS
@@ -548,6 +552,7 @@ export class QueueManager {
         ornaments: cfg.ornaments,
         lights: cfg.lights,
         environment: cfg.environment,
+        ...(inGame ? { in_game: inGame } : {}),
         colors: cfg.colors ?? "auto",
         seed: cfg.seed,
         lights_rules: cfg.lightsRules,

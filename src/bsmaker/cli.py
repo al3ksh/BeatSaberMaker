@@ -619,7 +619,7 @@ def generate_cmd(
             "auto", "--kolory",
             help="Colour palette id, default (game colours) or auto (default: picked from the song)."),
         swiatla_reguly: bool = typer.Option(
-            False, "--swiatla-reguly", help="Force rule-based lightshow instead of models."),
+            False, "--swiatla-reguly", help="Plain lights instead of the scenes, only for the older backgrounds."),
         sztuka_scian: bool = typer.Option(
             False, "--sztuka-scian", help="Wall art around the track (needs the Noodle Extensions mod)."),
         timing_ckpt: Path | None = typer.Option(None, "--timing-ckpt", help="Timing checkpoint "

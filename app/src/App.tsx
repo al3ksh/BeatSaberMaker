@@ -31,6 +31,7 @@ import { Toast } from "./components/Toast";
 import { type Tab, TopBar } from "./components/TopBar";
 import { Thumb } from "./components/layout";
 import { Wizard } from "./components/wizard/Wizard";
+import { useGames } from "./hooks/useGames";
 import { useQueue } from "./hooks/useQueue";
 import { MapViewer } from "./viewer/components/MapViewer";
 import { leaveWall } from "./lib/leaveWall";
@@ -85,6 +86,7 @@ export function App() {
   const mountedRef = useRef(true);
 
   const queue = useQueue();
+  const games = useGames(settings?.customLevels);
   const activeQueueCount = (queue.activeItem ? 1 : 0) + queue.waitingCount;
 
   async function loadStartup() {
@@ -445,6 +447,8 @@ export function App() {
           regenerateCover={regenerateTarget ? libraryCovers[regenerateTarget.id] : null}
           environments={info?.environments}
           palettes={info?.palettes}
+          games={games}
+          onUseGame={(customLevels) => void window.bsm.saveSettings({ customLevels }).then(setSettings)}
           library={libraryLoaded ? libraryEntries : undefined}
           covers={libraryCovers}
           queued={activeQueueCount}
@@ -504,6 +508,7 @@ export function App() {
             info={info}
             appVersion={startup.appVersion}
             updateStatus={updateStatus}
+            games={games}
             onSettingsSaved={(next) => setSettings(next)}
           />
         )}

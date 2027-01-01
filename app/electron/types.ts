@@ -12,6 +12,27 @@ export interface Settings {
   trayExplained?: boolean;
 }
 
+/** A copy of Beat Saber on this PC and what it can do. */
+export interface GameInfo {
+  customLevels: string;
+  /** Where that folder really is: BSManager can link several games to one. */
+  realFolder?: string;
+  name: string;
+  version: string | null;
+  /** Lower-case ids of its backgrounds; null when they cannot be told. */
+  environments: string[] | null;
+  /** Noodle Extensions loads, so wall art works. */
+  noodle: boolean;
+  /** When it was last started (ms), or null. */
+  lastPlayed: number | null;
+}
+
+export interface Games {
+  /** The game the maps go to; null when the folder is not inside one. */
+  current: GameInfo | null;
+  games: GameInfo[];
+}
+
 export interface YouTubeItem {
   id: string;
   url: string;

@@ -1,7 +1,7 @@
-import { AppWindow, Cpu, Download, FileText, FolderOpen } from "lucide-react";
+import { AppWindow, Cpu, Download, FileText, FolderOpen, Gamepad2 } from "lucide-react";
 import { useState } from "react";
 import { EN } from "../i18n/en";
-import type { DevicePref, EngineInfo, Settings, UpdateStatus } from "../types";
+import type { DevicePref, EngineInfo, Games, Settings, UpdateStatus } from "../types";
 import { useBackdrop } from "./Backdrop";
 import { Facts, Screen } from "./layout";
 import { Select } from "./ui/primitives";
@@ -14,6 +14,7 @@ export interface SettingsViewProps {
   info: EngineInfo | null;
   appVersion: string;
   updateStatus: UpdateStatus;
+  games?: Games;
   onSettingsSaved: (next: Settings) => void;
 }
 
@@ -22,10 +23,12 @@ export function SettingsView({
   info,
   appVersion,
   updateStatus,
+  games,
   onSettingsSaved,
 }: SettingsViewProps) {
   const [folderError, setFolderError] = useState<string | null>(null);
   useBackdrop(true, "same");
+  const game = games?.current ?? null;
   const closing = settings.closeToTray === false ? "quit" : "tray";
 
   async function save(partial: Partial<Settings>) {
@@ -87,6 +90,25 @@ export function SettingsView({
                 </button>
               )}
               {folderError && <span className="under error">{folderError}</span>}
+            </div>
+            <div>
+              <Gamepad2 />
+              <span>
+                <b>{S.gameLabel}</b>
+                <small>{!game ? "-" : game.noodle ? S.noodleYes : S.noodleNo}</small>
+              </span>
+              {game &&
+                (games!.games.length >= 2 ? (
+                  <Select
+                    className="down"
+                    ariaLabel={S.gameLabel}
+                    value={game.customLevels}
+                    options={games!.games.map((g) => ({ value: g.customLevels, label: g.name }))}
+                    onChange={(customLevels) => void save({ customLevels })}
+                  />
+                ) : (
+                  <span>{game.version ?? game.name}</span>
+                ))}
             </div>
             <div>
               <Download />

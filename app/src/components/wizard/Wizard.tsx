@@ -13,7 +13,7 @@ import { EXAMPLE_TRACK } from "../../lib/exampleTrack";
 import { PACK_DEFAULT_CONFIG, finalizeConfig } from "../../lib/mapConfig";
 import { CUT, calm } from "../../lib/motion";
 import { stageOf } from "../../scene/stages";
-import type { ColorPalette, LibraryEntry, MapGenerationConfig } from "../../types";
+import type { ColorPalette, Games, LibraryEntry, MapGenerationConfig } from "../../types";
 import { type BackdropState, useBackdrop } from "../Backdrop";
 import { NoteIcon } from "../icons";
 import { type SetupState, SetupStage, SetupStrip } from "../Setup";
@@ -34,6 +34,8 @@ export interface WizardProps {
   regenerateCover?: string | null;
   environments?: string[];
   palettes?: ColorPalette[];
+  games?: Games;
+  onUseGame?: (customLevels: string) => void;
   /** Kept mounted while another tab is shown, so the search and the choices stay. */
   hidden?: boolean;
   /** The saved maps, newest first; undefined until they are read. */
@@ -115,6 +117,8 @@ export function Wizard({
   regenerateCover,
   environments,
   palettes,
+  games,
+  onUseGame,
   hidden,
   library,
   covers,
@@ -279,6 +283,8 @@ export function Wizard({
             config={config}
             environments={environments}
             palettes={palettes}
+            games={games}
+            onUseGame={onUseGame}
             fromCover={fromCover}
             song={song}
             queued={queued}

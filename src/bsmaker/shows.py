@@ -73,6 +73,13 @@ _CYCLES: dict[str, tuple[tuple[Shape, ...], ...]] = {
     "gates": (((0, 0, 1, 5), (3, 0, 1, 5)), ()),
     "zipper": (((0, 2, 1, 3),), ((3, 2, 1, 3),)),
     "handover": (((-1, 0, 1, 5),), ((4, 0, 1, 5),)),
+    "wings": (((-1, 0, 1, 2), (4, 0, 1, 2)), ((-2, 0, 1, 3), (5, 0, 1, 3)),
+              ((-3, 0, 1, 5), (6, 0, 1, 5)), ((-2, 0, 1, 3), (5, 0, 1, 3))),
+    "hourglass": (((-1, 0, 1, 5), (4, 0, 1, 5)), ((-1, 1, 1, 3), (4, 1, 1, 3)),
+                  ((-1, 2, 1, 1), (4, 2, 1, 1)), ((-1, 1, 1, 3), (4, 1, 1, 3))),
+    "helix": (((-1, 0, 1, 1), (4, 2, 1, 1)), ((-2, 0, 1, 1), (5, 2, 1, 1)), ((-3, 1, 1, 1), (6, 1, 1, 1)),
+              ((-2, 2, 1, 1), (5, 0, 1, 1)), ((-1, 2, 1, 1), (4, 0, 1, 1)), ((-1, 1, 1, 1), (4, 1, 1, 1))),
+    "portals": (((-2, 0, 1, 5), (-1, 2, 1, 3), (0, 2, 1, 3), (3, 2, 1, 3), (4, 2, 1, 3), (5, 0, 1, 5)), ()),
 }
 
 
@@ -93,14 +100,18 @@ _PATTERNS = {
     "corridor": _Pattern((0.35, 1.0)),
     "pulses": _Pattern((0.4, 1.0)),
     "zipper": _Pattern((0.5, 1.0)),
+    "helix": _Pattern((0.0, 0.7)),
+    "wings": _Pattern((0.2, 1.0)),
+    "hourglass": _Pattern((0.1, 0.9)),
+    "portals": _Pattern((0.35, 1.0)),
     "stairs": _Pattern((0.0, 1.0), rising=True),
     "countdown": _Pattern((0.3, 1.0), rising=True),
 }
-_OUTSIDE = ("rails", "handover", "low_wave", "ribbons", "stairs", "countdown")  # beside the note columns
+_OUTSIDE = ("rails", "handover", "low_wave", "ribbons", "stairs", "countdown", "helix", "wings", "hourglass")  # beside the note columns
 _RAIL_HEIGHTS = (1, 2, 5)
 _COUNTDOWN = (1, 1, 1, 1, 2, 2, 4, 4, 4, 4)  # gaps from the last wall back, in the shortest step
 _STYLE_ENERGY = {"speed": 0.15, "challenge": 0.15, "tech": 0.05, "dance": -0.05, "accuracy": -0.1}
-_STYLE_LIKES = {"tech": ("zipper", "corridor", "countdown"), "dance": ("ribbons", "low_wave", "handover"),
+_STYLE_LIKES = {"tech": ("zipper", "corridor", "countdown"), "dance": ("ribbons", "low_wave", "handover", "wings"),
                 "speed": ("pulses", "gates", "zipper"), "accuracy": ("rails", "canopy", "stairs")}
 _TUNNELS: dict[str, tuple[tuple[Cell, ...], ...]] = {
     "tunnel": (((0, 0), (3, 0), (0, 2), (3, 2)), ((0, 1), (3, 1))),

@@ -33,8 +33,8 @@ class Palette:
 # The arrow on a note is white, so "white" notes stay a bit below 1. Black notes are lighter than bombs, so the two do not get mixed up.
 # Lights and walls are never dark: a black light is no light.
 PALETTES: tuple[Palette, ...] = (
-    Palette("white-black", "White + black",
-            left=(0.82, 0.82, 0.84), right=(0.10, 0.10, 0.12),
+    Palette("white-black", "White + dark violet",  # black notes got lost on the dark stages
+            left=(0.82, 0.82, 0.84), right=(0.30, 0.10, 0.55),
             env_left=(0.85, 0.90, 1.00), env_right=(0.55, 0.30, 0.95),
             boost_left=(1.00, 1.00, 1.00), boost_right=(0.30, 0.70, 1.00),
             wall=(0.55, 0.50, 0.75), weight=25),
@@ -96,15 +96,22 @@ ENVIRONMENT_WEIGHTS = {
     "FitBeatEnvironment": 7, "BillieEnvironment": 4, "GreenDayEnvironment": 3, "KDAEnvironment": 3,
     "InterscopeEnvironment": 2, "MonstercatEnvironment": 2, "SkrillexEnvironment": 2,
     "RocketEnvironment": 2, "LinkinParkEnvironment": 2, "HalloweenEnvironment": 1,
-    # half of Gaga's towers are on event types we do not write
     "GagaEnvironment": 1, "CrabRaveEnvironment": 1,
-    # group-lit: low until they have been seen in the game
+    # mostly from music packs, which not everyone has
     "WeaveEnvironment": 2, "PyroEnvironment": 2, "TheWeekndEnvironment": 2, "TheSecondEnvironment": 2,
     "RockMixtapeEnvironment": 2, "LizzoEnvironment": 1, "Panic2Environment": 1, "Dragons2Environment": 1,
     "ColliderEnvironment": 1, "EDMEnvironment": 1, "TheRollingStonesEnvironment": 1,
     "LatticeEnvironment": 1, "DaftPunkEnvironment": 1, "QueenEnvironment": 1, "LinkinPark2Environment": 1,
-    "HipHopEnvironment": 0,  # a single human map to learn from: only when asked for
+    "BritneyEnvironment": 1, "Monstercat2Environment": 1, "MetallicaEnvironment": 1,
+    "GridEnvironment": 1, "PrismEnvironment": 1,
+    # only when asked for: few or no human maps to learn from, or (Glass Desert) made for 360 degree maps
+    "HipHopEnvironment": 0, "ColdplayEnvironment": 0, "ProdigyEnvironment": 0,
+    "RockMixtape2Environment": 0, "HipHopMixtape2Environment": 0, "Halloween2026Environment": 0,
+    "GreenDayGrenadeEnvironment": 0, "GlassDesertEnvironment": 0, "Halloween2Environment": 0,
 }
+# newer than Beat Saber 1.37: 'auto' takes them only when the game is known to have them
+_NEW_IN_GAME = {"BritneyEnvironment", "Monstercat2Environment", "MetallicaEnvironment", "GridEnvironment",
+                "PrismEnvironment"}
 
 
 def _lab(rgb: RGB) -> tuple[float, float, float]:
@@ -183,14 +190,24 @@ def parse_colors(name: str) -> str:
                      f"{', '.join(('auto', 'default', *_BY_ID, 'custom-rrggbb-rrggbb'))}")
 
 
-def resolve_look(song_key: str, environment: str, colors: str) -> tuple[str, Palette | None]:
+def resolve_look(
+    song_key: str, environment: str, colors: str, in_game: Sequence[str] | None = None,
+) -> tuple[str, Palette | None]:
     """Turn the requested environment and colours into the ones to write.
 
+    in_game: the environments the player's game has, for 'auto'; None when that is not known.
     Colours None means no override: the game's own colours.
     """
     if environment == "auto":
+        # first out of all of them, so a song looks the same in every game that has its environment
         environment = _pick(song_key, "environment", tuple(ENVIRONMENT_WEIGHTS),
                             tuple(ENVIRONMENT_WEIGHTS.values()))
+        if in_game is None:
+            in_game = [e for e in ENVIRONMENT_WEIGHTS if e not in _NEW_IN_GAME]
+        if environment not in in_game:
+            left = {e: w for e, w in ENVIRONMENT_WEIGHTS.items() if w and e in in_game}
+            environment = (_pick(song_key, "environment", tuple(left), tuple(left.values()))
+                           if left else "DefaultEnvironment")
     elif environment not in SUPPORTED_ENVIRONMENTS:
         raise ValueError(f"unsupported environment {environment!r}; expected one of "
                          f"{', '.join(('auto', *SUPPORTED_ENVIRONMENTS))}")

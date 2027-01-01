@@ -137,7 +137,10 @@ export class LibraryStore {
       const items = await this.readAll();
       const target = items.find((item) => item.id === id);
       if (target) {
-        await trashIfSafe(target.folder, customLevelsDir, trashFn);
+        // The map can be in the copy of the game that was used before.
+        const home = path.dirname(path.resolve(target.folder));
+        const inGame = /[\\/]Beat Saber_Data[\\/]CustomLevels$/i.test(home);
+        await trashIfSafe(target.folder, inGame ? home : customLevelsDir, trashFn);
         await fs.rm(path.join(this.mediaDir, id), { recursive: true, force: true }).catch(() => {});
       }
       const next = items.filter((item) => item.id !== id);

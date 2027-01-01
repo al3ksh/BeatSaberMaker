@@ -39,6 +39,13 @@ OUTER_STEP_S = 0.12  # between two walls of the same column
 OUTER_COLUMNS = 7  # per side, 0 the nearest
 _LEFT_X, _RIGHT_X = -3, 6  # column 0
 
+RAIN_BPM = 160.0  # from here up the drops get a rain of small walls ...
+RAIN_HITS = 3.0  # ... if the music really hits that often a second
+RAIN_STEP_S = 0.07
+RAIN_ALIVE = 44
+RAIN_EVERY_S = 60.0  # one rain a minute at most
+RAIN_REST_S = 40.0  # from the start of one to the start of the next
+
 ART_ALIVE = 60
 ART_MAX = 1500
 CLEAR_X = 3.4  # lane units: nothing may come nearer to the middle ...
@@ -205,6 +212,33 @@ def _figures_by_type(sections: Sequence[Section], pools: dict[str, tuple[str, ..
     return chosen
 
 
+def _rains(sections: Sequence[Section], music: _Music, bpm: float) -> set[int]:
+    """The sections (their numbers) of a fast song that get a rain of small walls: the drops first, then its
+    loudest parts, each with what follows if that is as hard, with a rest in between so it stays special."""
+    if bpm < RAIN_BPM:
+        return set()
+    hits = [t for t, _ in music.hits(0, music.mel.shape[1], 3)]
+
+    def hard(n: int) -> bool:
+        s = sections[n]
+        return (s.kind >= 0 and s.mood == "high" and not s.build
+                and sum(s.start_s <= t < s.end_s for t in hits) >= RAIN_HITS * (s.end_s - s.start_s))
+
+    most = max(1, round(music.limit / RAIN_EVERY_S))
+    starts: list[int] = []
+    for n in sorted(filter(hard, range(len(sections))), key=lambda n: (not sections[n].drop, -sections[n].energy, n)):
+        if len(starts) < most and all(abs(sections[n].start_s - sections[k].start_s) >= RAIN_REST_S for k in starts):
+            starts.append(n)
+    return {k for n in starts for k in (n, n + 1) if k < len(sections) and hard(k)}
+
+
+def _rain_steps(s: Section, music: _Music) -> list[float]:
+    step = music.beat_s
+    while step / 2 >= RAIN_STEP_S:
+        step /= 2
+    return music.grid(s.start_s, s.end_s, step)
+
+
 def _free(t0: float, t1: float, ranges: Sequence[tuple[float, float]]) -> bool:
     return not any(t0 < b and t1 > a for a, b in ranges)
 
@@ -215,13 +249,26 @@ def _free(t0: float, t1: float, ranges: Sequence[tuple[float, float]]) -> bool:
 _Mark = tuple[float, int, int, int, int, float]  # time, side (0 left), column, y, h, duration
 
 _OUTER_POOLS = {
-    "quiet": ("markers",),
-    "calm": ("markers", "rails", "canyon"),
-    "mid": ("skyline", "wave", "answers", "zigzag", "canyon", "pillars"),
-    "high": ("equaliser", "double_rows", "pillars", "wave", "zigzag", "answers"),
+    "quiet": ("markers", "lanterns"),
+    "calm": ("markers", "rails", "canyon", "ladder", "snake", "lanterns", "helix",
+             "drop_hold", "ribbon", "strobe"),
+    "mid": ("skyline", "wave", "answers", "zigzag", "canyon", "pillars",
+            "snake", "helix", "ladder", "doorways", "diamonds", "checker",
+            "strobe", "side_bursts", "side_rail", "punches", "drop_hold", "ribbon"),
+    "high": ("equaliser", "double_rows", "pillars", "wave", "zigzag", "answers",
+             "diamonds", "pyramids", "arrows", "cascade", "doorways", "checker", "helix",
+             "strobe", "gates", "side_bursts", "side_rail", "punches", "louvers"),
 }
+_BUILDS = ("stairs", "funnel")  # one of them for all the rising parts of a song
+# what one figure looks like from the track, (y, h) of the columns from the nearest one out
+_DIAMOND = ((2, 1), (1, 3), (0, 5), (1, 3), (2, 1))
+_PYRAMID = ((0, 1), (0, 3), (0, 5), (0, 3), (0, 1))
+_DOORWAY = ((0, 5), (2, 3), (0, 5))
+_CIRCLE = ((0, 1), (1, 0), (2, 0), (3, 1), (2, 2), (1, 2))  # (column, y) once round
 OUTER_FIGURES = ("equaliser", "pillars", "skyline", "wave", "rails", "stairs", "answers",
-                 "double_rows", "canyon", "markers", "zigzag", "burst")
+                 "double_rows", "canyon", "markers", "zigzag", "burst", "diamonds", "pyramids", "doorways",
+                 "ladder", "snake", "helix", "arrows", "checker", "cascade", "lanterns", "rain",
+                 "strobe", "gates", "side_bursts", "side_rail", "punches", "drop_hold", "louvers", "ribbon", "funnel")
 
 
 def _every(walls: int, rate: float, beat_s: float) -> float:
@@ -303,6 +350,110 @@ def _outer_figure(name: str, s: Section, rate: float, music: _Music, low: list, 
         for k, t in enumerate(music.grid(t0, t1, step)):
             column = (0, 2, 4, 2)[k % 4]
             out += _both(t, column, (0, 1, 2, 1)[k % 4], 3, min(0.6 * step, 0.4))
+    elif name in ("diamonds", "pyramids", "doorways"):
+        looks = {"diamonds": _DIAMOND, "pyramids": _PYRAMID, "doorways": _DOORWAY}[name]
+        step = _every(2 * len(looks), rate, beat)
+        for k, t in enumerate(music.grid(t0, t1, step)):
+            away = k % 2 if name != "doorways" else 2 * (k % 2)  # every other one stands further out
+            for column, (y, h) in enumerate(looks):
+                out += _both(t, column + away, y, h, min(0.4 * step, 0.3))
+    elif name == "ladder":
+        step = max(_every(6, rate, beat), beat)
+        for k, t in enumerate(music.grid(t0, t1, step)):
+            side = k // 4 % 2  # one side for a while, then the other
+            y = 1 + k // 4 % 2
+            out += [(t, side, column, y, 1, 0.97 * step) for column in (0, 3)]
+            out += [(t + r * step / 2, side, column, y, 1, 0.12) for r in (0, 1) for column in (1, 2)]
+    elif name == "snake":
+        step = max(_every(2, rate, beat), beat / 2)
+        for k, t in enumerate(music.grid(t0, t1, step)):
+            column, y = ((0, 0), (1, 0), (2, 1), (3, 2), (4, 2), (3, 1), (2, 1), (1, 0))[k % 8]
+            out += _both(t, column, y, 1, min(1.05 * step, 1.2))  # no gaps: one long body
+    elif name == "helix":
+        step = _every(2, rate, beat)
+        for k, t in enumerate(music.grid(t0, t1, step)):
+            for side in (0, 1):  # the two sides half a turn apart
+                column, y = _CIRCLE[(k + 3 * side) % 6]
+                out.append((t, side, column, y, 1, min(0.8 * step, 0.5)))
+    elif name == "arrows":
+        step = max(_every(8, rate, beat), beat)
+        for t in music.grid(t0, t1, step):
+            for column in range(4):  # the nearest first: they point at the player
+                out += _both(t + column * beat / 8, column, 1, 1 + column % 2, 0.15)
+    elif name == "checker":
+        step = _every(4, rate, beat)
+        for k, t in enumerate(music.grid(t0, t1, step)):
+            for column in range(k % 2, 4, 2):
+                out += _both(t, column, 2 * (column // 2 % 2), 2, min(0.95 * step, 0.6))
+    elif name == "cascade":
+        for t in _strongest(low, t0, t1, max(10 * 60.0 / rate, beat)):
+            for column in range(5):  # a hit that falls away to the sides
+                out += _both(t + column * beat / 8, column, 0, 5 - column, 0.18)
+    elif name == "lanterns":
+        bar = BAR_BEATS * beat
+        step = bar if rate >= 30 else 2 * bar
+        out = [(t, k % 2, 1 + k // 2 % 3, 1 + k % 2, 1, 0.12) for k, t in enumerate(music.grid(t0, t1, step))]
+    # from here on figures at the edges of the track
+    elif name == "strobe":  # left, right, left, right
+        step = _every(1, rate, beat)
+        out = [(t, k % 2, 0, 0, 5, min(0.4 * step, 0.3)) for k, t in enumerate(music.grid(t0, t1, step))]
+    elif name == "gates":  # one gate after another to fly through
+        step = _every(2, rate, beat)
+        for t in music.grid(t0, t1, step):
+            out += _both(t, 0, 0, 5, min(0.45 * step, 0.25))
+    elif name == "side_bursts":  # a high one and three full ones, then the same on the other side
+        step = _every(1, rate, beat)
+        for k, t in enumerate(music.grid(t0, t1, step)):
+            y, h = (2, 3) if k % 4 == 0 else (0, 5)
+            out.append((t, k // 4 % 2, 0, y, h, min(0.45 * step, 0.3)))
+    elif name == "side_rail":  # a fence on one side for a bar
+        step = _every(1, rate, beat)
+        for t in music.grid(t0, t1, step):
+            out.append((t, int((t - t0) / (BAR_BEATS * beat) + 1e-6) % 2, 0, 0, 5, min(0.5 * step, 0.3)))
+    elif name == "punches":  # a hit, and its cap hangs in the air until the next
+        step = max(_every(4, rate, beat), beat)
+        for t in music.grid(t0, t1, step):
+            out += _both(t, 0, 0, 5, min(0.25 * step, 0.2)) + _both(t + step / 4, 1, 4, 1, 0.7 * step)
+    elif name == "drop_hold":  # three steps down to a long one
+        beats = 8 if rate > 40 else 16
+        part = beats * beat / 8
+        for k, t in enumerate(music.grid(t0, t1, beats * beat)):
+            out += [(t + n * part, k % 2, 1, 4 - 2 * n, 1, 0.45 * part) for n in range(3)]
+            out.append((t + 3 * part, k % 2, 0, 0, 5, 4 * part))
+    elif name == "louvers":  # slats one above the other
+        step = _every(6, rate, beat)
+        for t in music.grid(t0, t1, step):
+            for column in range(3):
+                out += _both(t, column, 2 * column, 1, min(0.3 * step, 0.2))
+    elif name == "ribbon":  # long bands that come in one after another
+        step = max(_every(8, rate, beat), BAR_BEATS * beat)
+        for k, t in enumerate(music.grid(t0, t1, step)):
+            for n in range(4):
+                out += _both(t + n * step / 8, n if k % 2 == 0 else 3 - n, 3, 1, 0.6 * step)
+    elif name == "funnel":  # closer and faster until the drop
+        gates = ((0, 3, 1.5), (2, 2, 1.0), (3.5, 1, 0.75), (4.5, 1, 0.5), (5.5, 0, 0.4), (6, 0, 0.3),
+                 (6.5, 0, 0.3), (7, 0, 0.3))
+        beats = next((b for b in (8, 16) if 2 * len(gates) * 60.0 / rate <= 1.3 * b * beat), 16)
+        if 2 * len(gates) * 60.0 / rate > 1.3 * beats * beat:
+            gates = (gates[0], gates[2], gates[4], gates[7])
+        for t in music.grid(t0, t1, beats * beat):
+            for at, column, d in ((at * beats / 8, column, d) for at, column, d in gates):
+                out += _both(t + at * beat, column, 0, 5, d * beat)
+    return out
+
+
+def _outer_rain(s: Section, music: _Music) -> list[_Mark]:
+    """Small walls flying past like bullets, one or two on each side at a time, more on the big hits."""
+    rng = random.Random(f"rain/{s.kind}")
+    busy = [[0.0] * OUTER_COLUMNS for _ in (0, 1)]  # until when each column is taken
+    out: list[_Mark] = []
+    for t in _rain_steps(s, music):
+        for side in (0, 1):
+            free = [c for c in range(OUTER_COLUMNS) if busy[side][c] <= t]
+            for column in rng.sample(free, min(2 if music.sound.strength(t) == 2 else 1, len(free))):
+                d = rng.uniform(0.14, 0.3)
+                busy[side][column] = t + max(d, OUTER_STEP_S)
+                out.append((t, side, column, rng.randrange(3), 1, d))
     return out
 
 
@@ -332,15 +483,16 @@ def add_outer_walls(notes: Sequence[Note], mel: np.ndarray, bpm: float, offset_s
     song = f"outer/{seed}/{duration_s:.2f}/{bpm:.2f}"
     song_rng = random.Random(song)
     taste = {n: song_rng.choice((0.2, 1.0, 3.0)) for n in OUTER_FIGURES}
-    figures = _figures_by_type(sections, _OUTER_POOLS, "stairs", taste,
+    figures = _figures_by_type(sections, _OUTER_POOLS, random.Random(f"{song}/build").choice(_BUILDS), taste,
                                random.Random(f"{song}/{nps:.2f}"))
     low = music.hits(0, LOW_BANDS, 2)
     high = music.hits(HIGH_BANDS, music.mel.shape[1], 2)
     full = music.hits(0, music.mel.shape[1], 1)
+    rains = _rains(sections, music, bpm) if level > 1 else set()
     factor = LEVEL_FACTOR[min(level, 3)] * (0.9 + 0.2 * map_energy(nps, styles))
 
     marks: list[tuple[_Mark, str]] = []
-    for s in sections:
+    for n, s in enumerate(sections):
         if s.kind < 0 or (s.mood == "quiet" and level < 2):
             continue
         rate = 8.0 if s.mood == "quiet" else 40.0 + 120.0 * (s.energy - 0.2)
@@ -350,6 +502,8 @@ def add_outer_walls(notes: Sequence[Note], mel: np.ndarray, bpm: float, offset_s
         rate = max(min(rate, OUTER_RATE) - len(accents) * 60.0 / (s.end_s - s.start_s), 8.0)
         name = figures[s.kind]
         made = _outer_figure(name, s, rate, music, low, high)
+        if n in rains:
+            name, made = "rain", _outer_rain(s, music)
         if len(made) < 2 and s.mood != "quiet":  # no hits to follow here
             name = "skyline"
             made = _outer_figure(name, s, rate, music, low, high)
@@ -375,7 +529,7 @@ def add_outer_walls(notes: Sequence[Note], mel: np.ndarray, bpm: float, offset_s
         if t - start < OUTER_STEP_S - 1e-9 or t < end - 1e-9:
             continue
         ends = [e for e in ends if e > t - 1.0]
-        if len(ends) >= OUTER_ALIVE:
+        if len(ends) >= (RAIN_ALIVE if name == "rain" else OUTER_ALIVE):
             continue
         ends.append(t + d)
         last[side, column] = (t, t + d)
@@ -395,7 +549,7 @@ _ART_POOLS = {
     "mid": ("gates", "ribbons", "posts"),
     "high": ("polygons", "posts", "ribbons"),
 }
-ART_FIGURES = ("polygons", "gates", "posts", "ribbons", "spiral", "chevrons", "shards")
+ART_FIGURES = ("polygons", "gates", "posts", "ribbons", "spiral", "chevrons", "shards", "rain")
 
 
 @dataclass(frozen=True)
@@ -521,6 +675,18 @@ def _art_figure(name: str, s: Section, run: int, music: _Music, rng: random.Rand
             a = math.radians(angle + 8.0 * k)
             out.append((t, [_Piece(bar(px, py, px - 1.8 * math.sin(a), py + 1.8 * math.cos(a), 0.14), "wall",
                                    duration_s=min(step, 0.8), length=0.2)]))
+    elif name == "rain":  # thin bullets all around the window
+        for k, t in enumerate(_rain_steps(s, music)):
+            pieces = []
+            for side in (-1, 1):
+                for _ in range(2 if music.sound.strength(t) == 2 else 1):
+                    x, y = rng.uniform(3.6, 8.5), rng.uniform(0.2, 6.5)
+                    if rng.random() < 0.25:
+                        x, y = rng.uniform(0.2, 3.4), rng.uniform(4.8, 7.5)  # over the head
+                    pieces.append(_Piece((side * x - 0.06, y, 0.12, 0.12, 0.0),
+                                         "white" if k % 8 == 0 else ("env_left", "env_right")[side > 0],
+                                         length=rng.uniform(2.0, 4.0)))
+            out.append((t, pieces))
     return out
 
 
@@ -539,15 +705,17 @@ def add_wall_art(notes: Sequence[Note], mel: np.ndarray, bpm: float, offset_s: f
     taste = {n: song_rng.choice((0.2, 1.0, 3.0)) for n in ART_FIGURES}
     figures = _figures_by_type(sections, _ART_POOLS, "spiral", taste,
                                random.Random(f"{song}/{nps:.2f}/{','.join(styles)}"))
+    rains = _rains(sections, music, bpm)
     hidden = [(s.start_s - SHOW_CLEAR_S, s.end_s + SHOW_CLEAR_S) for s in shows]
 
     steps: list[tuple[float, str, list[_Piece]]] = []
-    for s in sections:
+    for n, s in enumerate(sections):
         if s.kind < 0:
             continue
         # the same type draws from the same stream, so it looks alike when it comes back
         rng = random.Random(f"{song}/{s.kind}")
-        made = [(t, figures[s.kind], p) for t, p in _art_figure(figures[s.kind], s, s.run, music, rng)]
+        name = "rain" if n in rains else figures[s.kind]
+        made = [(t, name, p) for t, p in _art_figure(name, s, s.run, music, rng)]
         if s.drop:
             accents = _art_figure("chevrons", s, s.run, music, rng)
             until = max((t for t, _ in accents), default=s.start_s) + 0.5 * music.beat_s

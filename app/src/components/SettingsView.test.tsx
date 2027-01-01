@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import type { Games } from "../types";
 import { SettingsView } from "./SettingsView";
 
 describe("SettingsView", () => {
@@ -53,5 +54,52 @@ describe("SettingsView", () => {
     fireEvent.click(screen.getByRole("combobox", { name: "Generate on" }));
     fireEvent.click(screen.getByRole("button", { name: "CPU" }));
     await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ device: "cpu" }));
+  });
+});
+
+describe("SettingsView game version", () => {
+  const game = {
+    customLevels: "C:\\CL",
+    name: "1.37.1 (Steam)",
+    version: "1.37.1",
+    environments: null,
+    noodle: false,
+    lastPlayed: null,
+  };
+  const other = { ...game, customLevels: "C:\\Other", name: "1.40.8", version: "1.40.8" };
+  const settings = {
+    customLevels: "C:\\CL",
+    device: "auto" as const,
+    exportDir: "C:\\Exp",
+    engineVersionInstalled: "1",
+  };
+  const view = (games?: Games) => (
+    <SettingsView
+      settings={settings}
+      info={null}
+      appVersion="0.1.0"
+      updateStatus={{ state: "idle" }}
+      games={games}
+      onSettingsSaved={() => {}}
+    />
+  );
+
+  it("chooses between the copies of the game", async () => {
+    const saveSettings = vi.fn(async () => settings);
+    (window as unknown as { bsm: unknown }).bsm = { saveSettings };
+    render(view({ current: game, games: [game, other] }));
+    expect(screen.getByText("No Noodle Extensions, so no wall art")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("combobox", { name: "Game version" }));
+    fireEvent.click(screen.getByRole("button", { name: "1.40.8" }));
+    await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ customLevels: "C:\\Other" }));
+  });
+
+  it("only names the one there is, or nothing", () => {
+    const { rerender } = render(view({ current: { ...game, noodle: true }, games: [game] }));
+    expect(screen.getByText("Wall art mod installed")).toBeInTheDocument();
+    expect(screen.getByText("1.37.1")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Game version" })).toBeNull();
+    rerender(view());
+    expect(screen.queryByText(/noodle|wall art mod/i)).toBeNull();
   });
 });

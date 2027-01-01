@@ -220,7 +220,7 @@ def test_environment_must_be_nonempty_string(tmp_path):
     {"obstacles": [Obstacle(1.0, 0, -1.0, -2.0, 0, 0, 1, 5)]},    # negative duration
     {"obstacles": [Obstacle(1.0, 0, 0.0, 0.0, 0, 0, 1, 5)]},      # zero duration
     {"obstacles": [Obstacle(1.0, 0, 1.0, 2.0, 0, 0, 0, 5)]},      # zero width
-    {"obstacles": [Obstacle(1.0, 0, 1.0, 2.0, 5, 0, 1, 5)]},      # x out of range
+    {"obstacles": [Obstacle(1.0, 0, 1.0, 2.0, 13, 0, 1, 5)]},      # x out of range
     {"obstacles": [Obstacle(1.0, 0, 1.0, 2.0, 0, 3, 1, 5)]},      # y out of range
     {"obstacles": [Obstacle(1.0, 0, 1.0, 2.0, 0, 0, 1, 6)]},      # height out of range
     {"bombs": [Bomb(1.0, 0, 4, 0)]},                               # bomb outside the grid

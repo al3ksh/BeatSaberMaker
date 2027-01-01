@@ -37,7 +37,7 @@ The maps come from machine-learning models trained on curated community maps fro
 - 🎵 **Any song.** Search YouTube, paste a YouTube or Spotify link, or drop an MP3, WAV, OGG, FLAC or M4A file.
 - 🎯 **Real difficulty levels.** Hard, Expert and Expert+ come in one map by default. Tick the levels you want, from Easy to Expert+, or ask for an exact number of notes per second.
 - 🎨 **Colors from the cover.** The map takes two clearly different colors from the song's cover. You can also pick a palette or set each hand yourself.
-- ✨ **More than notes.** Arcs and chains, bombs, walls that follow the song, and a full lightshow on 38 of the game's backgrounds.
+- ✨ **More than notes.** Arcs and chains, bombs, walls that follow the song, and a full lightshow on 51 of the game's backgrounds. Most of them have light scenes of their own that follow the song: calm in the quiet parts, a new scene on every drop.
 - 🛡️ **Made to be played.** Rules for parity, vision blocks, crossovers and hand speed are applied while the notes are being written, and every map is checked at the end.
 - 👀 **3D preview.** Watch the map with its music before you put on the headset, or open it in [ArcViewer](https://github.com/AllPoland/ArcViewer) with one click.
 - 📋 **A queue.** Line up as many songs as you like. Close the window and the app keeps working from the tray.
@@ -70,14 +70,14 @@ Notes, arcs, chains, walls, bombs and lights, in time with the song. Switch leve
 
 ### Wall art
 
-Wall art is an optional switch that builds big shapes out of walls around the track. It is off by default, because **everyone who plays such a map needs the [Noodle Extensions](https://github.com/Aeroluna/Heck) mod**. All other maps work without mods beyond the ones custom songs need.
+Wall art is an optional switch that builds big shapes out of walls around the track. It is off by default and needs the mod in your game, because **everyone who plays such a map needs the [Noodle Extensions](https://github.com/Aeroluna/Heck) mod**. All other maps work without mods beyond the ones custom songs need.
 
 ## Download and install
 
 1. Download **`BeatSaberMaker-Setup-<version>.exe`** from the [latest release](https://github.com/al3ksh/BeatSaberMaker/releases/latest) and run it.
    The installer is not code-signed yet, so Windows SmartScreen may show a warning. Click **More info → Run anyway**.
 2. On first launch, click **Download** on the New Map page. The app gets the AI engine from the same release: about **5 GB** with PyTorch and CUDA, the trained models, ffmpeg and yt-dlp. Every part is checked with SHA-256, and an interrupted download continues where it stopped. You can pick songs in the meantime; they wait in the queue.
-3. The app finds your Beat Saber folder by itself. If it cannot, it asks for it.
+3. The app finds your Beat Saber by itself, also several copies from Steam and BSManager. Under **Settings** you choose the one that gets the maps. Backgrounds that this version of the game does not have are greyed out.
 4. Generate a map, start Beat Saber, and look for it under **Custom Levels** as `BSM - <song title>`.
 
 **Updating from an older version:** the app updates itself and then asks for the new engine once. Your maps, queue and settings stay.
@@ -94,13 +94,13 @@ song ─► decode + beat grid ─► timing model ─► pattern model ─► p
                                                                                    │        difficulties v3.3
                                                         ornaments: arcs, chains ◄──┤
                                                         decor: walls, bombs     ◄──┤
-                                                        lights: when + what     ◄──┘
+                                                        lights: scenes + music  ◄──┘
 ```
 
 - **Timing model.** Reads the song's mel spectrogram on a beat-aligned grid and predicts note onsets for the target density in notes per second.
 - **Pattern model.** An autoregressive model over note tokens. For each onset it picks color, column, row and cut direction, based on the music and the notes before it.
 - **Playability mask.** Hard rules are enforced during sampling, so bad notes are never generated in the first place. The rules cover swing parity, hand speed, vision blocks, same-cell collisions, crossovers, saber clashes in doubles and handclaps, and they were calibrated on human maps.
-- **Layers.** Separate small models add ornaments (arcs and chains), decoration (walls and bombs) and lights, which are then fitted to the chosen background. Walls beside the track follow the sections of the song, and quiet breaks get small shows. Each layer is checked against the notes so nothing collides, and an arc never leads the saber through a bomb.
+- **Layers.** Separate small models add ornaments (arcs and chains) and decoration (walls and bombs). The lights are put together by rule from scenes made for each background: the sections of the song choose the scene, its drums and melody play the lamps. Walls beside the track follow the sections of the song, and quiet breaks get small shows. Each layer is checked against the notes so nothing collides, and an arc never leads the saber through a bomb.
 - **Desktop app.** An Electron and React UI. It talks to a frozen Python engine (`bsmaker engine`, JSON lines over stdin and stdout), which ships as a separate versioned download.
 
 ## Command line
@@ -120,9 +120,9 @@ Main options for `generate`:
 |---|---|
 | `--levels` | Comma-separated difficulties: `easy,normal,hard,expert,expertplus` |
 | `--nps` | One difficulty at a target number of notes per second (0.5–12) |
-| `--ozdoby` | Ornaments and decoration level 0–3 (default: automatic from density) |
+| `--ozdoby` | Arcs, chains, walls and bombs, level 0–3. By default dense maps get fewer on the track, and all maps get the same walls beside it |
 | `--swiatla` | Lights level 0–3 (default 2) |
-| `--swiatla-reguly` | Use the rule-based lightshow instead of the model |
+| `--swiatla-reguly` | Plain lights instead of the scenes, only for the older backgrounds |
 | `--tlo` | Environment name (default `auto`, picked from the song) |
 | `--kolory` | Color palette id, `custom-rrggbb-rrggbb` for your own left and right hand, `default` for the game's colors, or `auto` (default) |
 | `--sztuka-scian` | Wall art around the track (needs the Noodle Extensions mod) |
@@ -179,12 +179,13 @@ docs/          Quickstart, data pipeline, Colab training, design specs and plans
 - The installer and the engine are not code-signed, so SmartScreen shows a warning.
 - Tested only on Windows 11 with an NVIDIA RTX GPU. CPU-only generation works but has not been benchmarked.
 - The preview is an approximation of the game. Its stages and lights are simplified.
-- Some backgrounds come from music packs, and not all of them have been tested on a game without the pack. If one does not load, choose another under **Background** and regenerate the map.
+- Some backgrounds come from music packs, and it has not been tested how they look on a game without the pack. If one does not load, choose another under **Background** and regenerate the map.
 
 ## Credits
 
 - Training data: community maps from [BeatSaver](https://beatsaver.com). Thanks to every mapper whose work made this possible.
-- Map format reference: the [BSMG wiki](https://bsmg.wiki).
+- Map format reference and the background pictures: the [BSMG wiki](https://bsmg.wiki) (MIT).
+- Light groups of the newest backgrounds: [BeatSaber-JSMap](https://github.com/KivalEvan/BeatSaber-JSMap) by Kival Evan (MIT).
 - Built with [PyTorch](https://pytorch.org), [librosa](https://librosa.org), [Electron](https://www.electronjs.org), [React](https://react.dev), [three.js](https://threejs.org) with [React Three Fiber](https://r3f.docs.pmnd.rs), [Tailwind CSS](https://tailwindcss.com) and [Framer Motion](https://motion.dev).
 - The engine pack includes [FFmpeg](https://ffmpeg.org), an LGPL build from [FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds), and [yt-dlp](https://github.com/yt-dlp/yt-dlp), which is released under the Unlicense.
 

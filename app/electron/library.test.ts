@@ -15,6 +15,26 @@ describe("isSafeBsmMapFolder and LibraryStore", () => {
     expect(isSafeBsmMapFolder(path.join("C:", "Windows", "BSM - Fake"), cl)).toBe(false);
   });
 
+  it("deletes a map from the copy of the game that was used before", async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "bsm-lib-"));
+    const old = path.join(tmp, "Old", "Beat Saber_Data", "CustomLevels");
+    const folders = { a: path.join(old, "BSM - Song [Hard]"), b: path.join(old, "Somebody's map") };
+    const trashed: string[] = [];
+    await fs.writeFile(
+      path.join(tmp, "library.json"),
+      JSON.stringify(Object.entries(folders).map(([id, folder]) => ({ id, folder, createdAt: id }))),
+    );
+    for (const folder of Object.values(folders)) await fs.mkdir(folder, { recursive: true });
+    const store = new LibraryStore(path.join(tmp, "library.json"), path.join(tmp, "media"));
+    for (const id of Object.keys(folders)) {
+      await store.deleteEntry(id, path.join(tmp, "New", "Beat Saber_Data", "CustomLevels"), async (p) => {
+        trashed.push(p);
+      });
+    }
+    expect(trashed).toEqual([folders.a]);
+    await fs.rm(tmp, { recursive: true, force: true });
+  });
+
   it("trashes only safe existing folders, drops missing folders silently, and swaps on regenerate", async () => {
     const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "bsm-lib-"));
     const cl = path.join(tmp, "CustomLevels");

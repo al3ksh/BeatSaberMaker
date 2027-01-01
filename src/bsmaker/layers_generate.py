@@ -165,7 +165,7 @@ def _decor_report(
     }
 
 
-def _lights_report(
+def lights_report(
     *,
     requested: int = 0,
     placed: int = 0,
@@ -333,18 +333,18 @@ def generate_lights(
     if is_cancelled is not None and is_cancelled():
         raise GenerateCancelled("cancelled")
     if level == 0:
-        return [], _lights_report()
+        return [], lights_report()
     missing_models = models.lights_when is None or models.lights_what is None
     missing_stats = layer_stats is None
     if bpm <= 0 or duration_s <= 0:
-        return [], _lights_report(
+        return [], lights_report(
             used_rules=use_rules or missing_models or missing_stats,
             missing_models=missing_models,
             missing_stats=missing_stats,
         )
     if use_rules or missing_models or missing_stats:
         events = rule_lights(mel, notes, bpm, offset_s, duration_s, level, seed)
-        return events, _lights_report(
+        return events, lights_report(
             requested=len(events),
             placed=len(events),
             used_rules=True,
@@ -376,7 +376,7 @@ def generate_lights(
         events.append(LightEvent(t, t * bpm / 60.0, ev_type, ev_val, 1.0))
     events.sort(key=lambda e: (e.time_s, e.type))
 
-    return events, _lights_report(
+    return events, lights_report(
         requested=sum(counts),
         placed=len(events),
         skipped_by_rules=int(skipped),

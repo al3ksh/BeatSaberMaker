@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ENVIRONMENT_LABELS_EN } from "../../i18n/en";
+import { backgroundPicture } from "../../lib/backgroundPictures";
 import { PACK_DEFAULT_CONFIG, StepMap } from "./StepMap";
 import type { SongDraft } from "./StepSong";
 
@@ -15,7 +17,7 @@ const SONG: SongDraft = {
 const PROPS = { song: SONG, onSongChange: () => {} };
 
 describe("StepMap", () => {
-  it("holds seed and rule-based lights under Advanced and shows the saved seed", () => {
+  it("holds the seed under Advanced and shows the saved seed", () => {
     const onChange = vi.fn();
     const onGenerate = vi.fn();
     render(
@@ -31,8 +33,9 @@ describe("StepMap", () => {
     expect(screen.getByText(/recycle bin/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /advanced/i }));
-    fireEvent.click(screen.getByLabelText(/rule-based lights/i));
-    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ lightsRules: true }));
+    expect(screen.queryByLabelText(/rule-based lights/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /randomize/i }));
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ seed: expect.any(Number) }));
 
     fireEvent.click(screen.getByRole("button", { name: /queue regeneration/i }));
     expect(onGenerate).toHaveBeenCalled();
@@ -61,6 +64,36 @@ describe("StepMap", () => {
     expect(screen.getAllByTestId("swatch")).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "White and black" }));
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ colors: "mono" }));
+  });
+
+  it("shows a picture of the background that is pointed at", () => {
+    const { container } = render(
+      <StepMap
+        config={PACK_DEFAULT_CONFIG}
+        isRegenerate={false}
+        environments={["DefaultEnvironment", "ColliderEnvironment"]}
+        onChange={vi.fn()}
+        {...PROPS}
+        onGenerate={vi.fn()}
+      />,
+    );
+    const picture = () => container.querySelector(".peek img")?.getAttribute("src");
+    fireEvent.click(screen.getByRole("combobox", { name: "Background" }));
+    expect(picture()).toBeUndefined();
+    fireEvent.mouseEnter(screen.getByRole("button", { name: ENVIRONMENT_LABELS_EN.ColliderEnvironment }));
+    expect(picture()).toContain("Collider");
+    fireEvent.focus(screen.getByRole("button", { name: ENVIRONMENT_LABELS_EN.DefaultEnvironment }));
+    expect(picture()).toContain("Default");
+    fireEvent.mouseEnter(screen.getByRole("button", { name: ENVIRONMENT_LABELS_EN.auto }));
+    expect(picture()).toBeUndefined();
+  });
+
+  it("has a picture for every background", () => {
+    for (const id of Object.keys(ENVIRONMENT_LABELS_EN)) {
+      // The wiki has no pictures of the newest ones.
+      const missing = /^auto$|^(Prodigy|HipHopMixtape2|Halloween2026|Prism|RockMixtape2)Environment$/;
+      if (!missing.test(id)) expect(backgroundPicture(id), id).toBeTruthy();
+    }
   });
 
   it("offers only Auto, Game default and your own without engine palettes or saved colors", () => {
@@ -267,5 +300,85 @@ describe("StepMap wall art", () => {
     expect(screen.getByText(/noodle extensions mod/i)).toBeVisible();
     fireEvent.click(screen.getByRole("switch", { name: "Wall art" }));
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ wallArt: false }));
+  });
+});
+
+describe("StepMap and the chosen game", () => {
+  const game = {
+    customLevels: "C:\\Steam\\CustomLevels",
+    name: "1.37.1 (Steam)",
+    version: "1.37.1",
+    environments: ["defaultenvironment"],
+    noodle: false,
+    lastPlayed: 1000,
+  };
+  const newer = {
+    ...game,
+    customLevels: "C:\\BSManager\\CustomLevels",
+    name: "1.40.8",
+    version: "1.40.8",
+    lastPlayed: 2000,
+  };
+  const view = (props: Partial<React.ComponentProps<typeof StepMap>>) => (
+    <StepMap
+      config={PACK_DEFAULT_CONFIG}
+      isRegenerate={false}
+      onChange={vi.fn()}
+      {...PROPS}
+      onGenerate={vi.fn()}
+      games={{ current: game, games: [game, newer] }}
+      {...props}
+    />
+  );
+
+  it("does not let a background the game lacks be chosen", () => {
+    const onChange = vi.fn();
+    const { container } = render(
+      view({
+        onChange,
+        config: { ...PACK_DEFAULT_CONFIG, environment: "ColliderEnvironment" },
+        environments: ["DefaultEnvironment", "ColliderEnvironment"],
+      }),
+    );
+    const select = screen.getByRole("combobox", { name: "Background" });
+    expect(select).toHaveTextContent("BackgroundAuto");
+    fireEvent.click(select);
+    const collider = screen.getByRole("button", { name: /collider/i });
+    expect(collider).toHaveTextContent("Not in Beat Saber 1.37.1");
+    expect(collider).toHaveAttribute("aria-disabled", "true");
+    expect(collider).not.toBeDisabled();
+    fireEvent.focus(collider);
+    expect(container.querySelector(".peek img")?.getAttribute("src")).toContain("Collider");
+    fireEvent.click(collider);
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: ENVIRONMENT_LABELS_EN.DefaultEnvironment }));
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({ environment: "DefaultEnvironment" }),
+    );
+  });
+
+  it("keeps wall art off without its mod and says why after a click", () => {
+    const onChange = vi.fn();
+    render(view({ onChange, config: { ...PACK_DEFAULT_CONFIG, wallArt: true } }));
+    const box = screen.getByRole("switch", { name: "Wall art" });
+    expect(box).not.toBeChecked();
+    expect(box).toHaveAttribute("aria-disabled", "true");
+    expect(box).toHaveTextContent("Needs a mod");
+    expect(screen.queryByText(/noodle extensions mod/i)).toBeNull();
+    fireEvent.click(box);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByText(/this Beat Saber does not have it/)).toBeVisible();
+  });
+
+  it("offers the copy of the game that was played last", () => {
+    const onUseGame = vi.fn();
+    const { rerender } = render(view({ onUseGame }));
+    expect(
+      screen.getByText(/Maps go to Beat Saber 1.37.1, but you last played 1.40.8./),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Use 1.40.8" }));
+    expect(onUseGame).toHaveBeenCalledWith(newer.customLevels);
+    rerender(view({ games: { current: newer, games: [game, newer] } }));
+    expect(screen.queryByText(/you last played/)).toBeNull();
   });
 });

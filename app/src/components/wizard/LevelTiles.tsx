@@ -69,7 +69,7 @@ export function LevelTiles({
             <Check />
           </u>
           <b>{RANK_LABELS_EN[rank]}</b>
-          <small>{EN.wizard.map.perSecond(EXAMPLE_NOTES[rank].nps)}</small>
+          <small>~{EN.wizard.map.perSecond(EXAMPLE_NOTES[rank].nps)}</small>
         </button>
       ))}
     </div>

@@ -14,11 +14,13 @@ import {
 import { useEffect, useRef, useState } from "react";
 import type React from "react";
 import { ENVIRONMENT_LABELS_EN, EN, environmentLabel } from "../../i18n/en";
+import { backgroundPicture } from "../../lib/backgroundPictures";
 import { type HandColors, customColors, parseCustom, tooAlike } from "../../lib/coverColors";
 import { OWN_COLORS, colorOptions } from "../../lib/mapColors";
 import { DEFAULT_LEVELS, PACK_DEFAULT_CONFIG } from "../../lib/mapConfig";
 import { POP, calm, move } from "../../lib/motion";
-import type { ColorPalette, MapGenerationConfig } from "../../types";
+import { newerGame } from "../../lib/games";
+import type { ColorPalette, Games, MapGenerationConfig } from "../../types";
 import { NoteIcon, WallIcon } from "../icons";
 import { DEFAULT_COLORS, formatDuration, mapColors, titleSize } from "../layout";
 import { Select } from "../ui/primitives";
@@ -37,6 +39,9 @@ export interface StepMapProps {
   /** The environments the engine offers. */
   environments?: string[];
   palettes?: ColorPalette[];
+  /** The copies of the game, to leave out what the chosen one cannot do. */
+  games?: Games;
+  onUseGame?: (customLevels: string) => void;
   /** What Auto means for this song. */
   fromCover?: HandColors | null;
   song: SongDraft;
@@ -140,6 +145,8 @@ export function StepMap({
   isSubmitting = false,
   environments = [],
   palettes,
+  games,
+  onUseGame,
   fromCover,
   song,
   queued = 0,
@@ -152,6 +159,17 @@ export function StepMap({
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [levelNotice, setLevelNotice] = useState(false);
   const advanced = useRef<HTMLDivElement>(null);
+  const [wallNotice, setWallNotice] = useState(false);
+  const game = games?.current ?? null;
+  const wallBlocked = game !== null && !game.noodle;
+  const wallArt = !wallBlocked && (config.wallArt ?? false);
+  const newer = games && newerGame(games);
+  /** The version says it; two copies of one version need their names. */
+  const sameVersion = newer?.version === game?.version;
+  const gameTitle = (of: { name: string; version: string | null }) =>
+    sameVersion ? of.name : (of.version ?? of.name);
+  const lacks = (key: string) =>
+    key !== "auto" && game?.environments ? !game.environments.includes(key.toLowerCase()) : false;
   const single = config.nps !== null;
   const selected = single ? [] : (config.levels ?? DEFAULT_LEVELS);
   const auto = (config.colors ?? "auto") === "auto";
@@ -203,6 +221,8 @@ export function StepMap({
   ).map((key) => ({
     value: key,
     label: ENVIRONMENT_LABELS_EN[key] ?? environmentLabel(key),
+    picture: backgroundPicture(key),
+    ...(lacks(key) ? { disabled: M.notInGame(game!.version ?? game!.name) } : {}),
     ...(key === "auto" ? { short: M.ornamentsAuto } : {}),
   }));
 
@@ -264,7 +284,7 @@ export function StepMap({
           icon={<Mountain />}
           caption
           ariaLabel={M.environmentLabel}
-          value={config.environment}
+          value={lacks(config.environment) ? "auto" : config.environment}
           options={environmentOptions}
           onChange={(environment) => onChange({ ...config, environment })}
         />
@@ -297,14 +317,17 @@ export function StepMap({
           className="opt"
           role="switch"
           aria-label={M.wallArtLabel}
-          aria-checked={config.wallArt ?? false}
-          title={M.wallArtHint}
-          onClick={() => onChange({ ...config, wallArt: !config.wallArt })}
+          aria-checked={wallArt}
+          aria-disabled={wallBlocked || undefined}
+          title={wallBlocked ? M.wallArtBlocked : M.wallArtHint}
+          onClick={() =>
+            wallBlocked ? setWallNotice(true) : onChange({ ...config, wallArt: !config.wallArt })
+          }
         >
           <Shapes />
           <span>
             <small>{M.wallArtLabel}</small>
-            <b>{config.wallArt ? M.wallArtOn : M.wallArtOff}</b>
+            <b>{wallBlocked ? M.wallArtNeedsMod : wallArt ? M.wallArtOn : M.wallArtOff}</b>
           </span>
         </button>
       </div>
@@ -323,7 +346,16 @@ export function StepMap({
           {tooAlike(own) && <p role="status">{M.colorsAlike}</p>}
         </div>
       )}
-      {config.wallArt && <p className="hint" role="status">{M.wallArtHint}</p>}
+      {wallArt && <p className="hint" role="status">{M.wallArtHint}</p>}
+      {wallBlocked && wallNotice && <p className="hint" role="status">{M.wallArtBlocked}</p>}
+      {game && newer && (
+        <p className="hint">
+          {M.otherGame(gameTitle(game), gameTitle(newer))}{" "}
+          <button type="button" className="link" onClick={() => onUseGame?.(newer.customLevels)}>
+            {M.useGame(gameTitle(newer))}
+          </button>
+        </p>
+      )}
 
       {error && <p className="error" role="alert">{error}</p>}
       <div className="go">
@@ -408,14 +440,6 @@ export function StepMap({
                 </button>
               </span>
             </div>
-            <label className="set check" title={M.lightsRulesHint}>
-              <span>{M.lightsRules}</span>
-              <input
-                type="checkbox"
-                checked={config.lightsRules}
-                onChange={(e) => onChange({ ...config, lightsRules: e.target.checked })}
-              />
-            </label>
           </div>
         </div>
         <small>{isRegenerate ? M.regenerateNotice : summary}</small>

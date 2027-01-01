@@ -4,12 +4,12 @@ import { type Rgb, type View, BLACK, at, chance, css, hit, mix, neon, shape } fr
 export type StageKind = "rings" | "peaks" | "tunnel" | "beams" | "towers";
 
 const KINDS: Record<StageKind, string> = {
-  rings: "Default BigMirror Nice Triangle Dragons Dragons2 KDA Gaga GreenDay CrabRave TheSecond",
-  peaks: "Origins Pyro Rocket Halloween Billie FitBeat",
-  tunnel: "Kaleidoscope DaftPunk Lattice Collider Interscope BTS Timbaland",
+  rings: "Default BigMirror Nice Triangle Dragons Dragons2 KDA Gaga GreenDay CrabRave TheSecond GreenDayGrenade",
+  peaks: "Origins Pyro Rocket Halloween Billie FitBeat GlassDesert Halloween2 Halloween2026",
+  tunnel: "Kaleidoscope DaftPunk Lattice Collider Interscope BTS Timbaland Grid Prism",
   beams:
-    "Panic Panic2 Skrillex TheWeeknd EDM Queen TheRollingStones Lizzo LinkinPark LinkinPark2",
-  towers: "Weave Monstercat RockMixtape HipHop",
+    "Panic Panic2 Skrillex TheWeeknd EDM Queen TheRollingStones Lizzo LinkinPark LinkinPark2 Coldplay Britney Metallica Prodigy RockMixtape2",
+  towers: "Weave Monstercat RockMixtape HipHop Monstercat2 HipHopMixtape2",
 };
 
 const BY_ENVIRONMENT = new Map<string, StageKind>(

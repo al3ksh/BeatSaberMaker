@@ -13,16 +13,17 @@ from bsmaker.audio.beats import Grid, align_grid, audible_span, detect_grid, gat
 from bsmaker.audio.decode import SAMPLE_RATE, decode_mono
 from bsmaker.audio.follow import Warp, follow_beat, settle
 from bsmaker.audio.mel import log_mel
-from bsmaker.data.stats import lookup
+from bsmaker.basic_shows import build_basic_show
 from bsmaker.dodges import add_dodges
+from bsmaker.ending import find_ending, finish
 from bsmaker.errors import GenerateCancelled
 from bsmaker.flow_rules import FlowReport, apply_flow, final_flow_ok
 from bsmaker.formats.events import to_events
 from bsmaker.formats.layer_tokens import SUPPORTED_ENVIRONMENTS
 from bsmaker.formats.model import Arc, ArtWall, Bomb, Chain, Layers, Note, Obstacle
-from bsmaker.formats.writer import LevelData, write_map_multi
+from bsmaker.formats.writer import LevelData, base_half_jump_beats, write_map_multi
 from bsmaker.grouplights import build_group_lights, retime
-from bsmaker.layers_generate import LayerModels, generate_decor, generate_lights
+from bsmaker.layers_generate import LayerModels, generate_decor, generate_lights, lights_report
 from bsmaker.looks import parse_colors, resolve_look, song_key
 from bsmaker.models.ornaments.sample import OrnamentReport, sample_ornaments, soften_arcs
 from bsmaker.models.pattern.sample import LoadedPattern, SampleReport, sample_notes
@@ -45,10 +46,14 @@ _RANKS = ("Easy", "Normal", "Hard", "Expert", "ExpertPlus")
 _RANK_BY_KEY = {r.lower(): r for r in _RANKS}
 _RANK_ORDER = {r: i for i, r in enumerate(_RANKS)}
 _ENV_BY_SHORT = {e.removesuffix("Environment").lower(): e for e in SUPPORTED_ENVIRONMENTS}
-# Median reaction time (seconds from spawn to the hit) of human maps per nps bin: 30 576 accepted
-# train difficulties. 10th-90th percentile spans roughly 0.8x-1.4x of each value.
-REACTION_NPS_EDGES = (0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 7.0, 9.0, 12.0)
-REACTION_S_BY_BIN = (1.200, 1.043, 0.863, 0.714, 0.625, 0.580, 0.528, 0.483)
+# How fast notes fly goes with the difficulty, much less with how many there are: medians of
+# 37 788 well rated human difficulties as (notes a second, speed, seconds from spawn to hit), and
+# how both follow the density inside one difficulty. The tempo of the song hardly matters.
+RANK_PACE = {
+    "Easy": (1.56, 11.0, 1.12), "Normal": (2.28, 12.0, 0.98), "Hard": (3.19, 14.0, 0.83),
+    "Expert": (4.16, 16.0, 0.69), "ExpertPlus": (5.23, 18.0, 0.59),
+}
+NJS_BY_DENSITY, REACTION_BY_DENSITY = 0.25, -0.35
 MIN_HALF_JUMP_BEATS = 0.25  # the game's own lower limit
 
 
@@ -185,11 +190,14 @@ def parse_environment(name: str) -> str:
     return env
 
 
+_AUTO_OUTER = 2  # walls out beside the track are in nobody's way, so a dense map has as many of them
+
+
 def auto_ornaments_level(nps: float) -> int:
-    """Auto ornament/decor level: 2 below 4.5 nps, 1 for 4.5-7 nps, 0 above."""
-    if nps < 4.5:
+    """Auto ornament/decor level: 2 below 5.3 nps, 1 for 5.3-8 nps, 0 above."""
+    if nps < 5.3:
         return 2
-    if nps <= 7.0:
+    if nps <= 8.0:
         return 1
     return 0
 
@@ -202,8 +210,8 @@ def safe_title(text: str) -> str:
     return t or "untitled"
 
 
-STATS_KEYS = ("coverage_median", "mel_mean", "mel_std", "nps_bins", "njs_by_bin",
-              "njs_offset_by_bin", "double_share_by_bin")
+STATS_KEYS = ("coverage_median", "mel_mean", "mel_std", "nps_bins",
+              "double_share_by_bin")
 
 
 def require_stats(stats: dict, keys: Sequence[str] = STATS_KEYS) -> None:
@@ -214,43 +222,61 @@ def require_stats(stats: dict, keys: Sequence[str] = STATS_KEYS) -> None:
                             "retrain or use a newer checkpoint")
 
 
+# Our maps aim above the median of human ones, which those who pick a difficulty find slow.
+_RANK_LIFT = {"Easy": 1.1, "Normal": 1.1, "Hard": 1.1, "Expert": 1.14, "ExpertPlus": 1.25}
+_SONG_RANGE = (0.92, 1.15)  # so that even a calm song gets no fewer notes than the human median
+
+
+def rank_nps(stats: dict) -> dict[str, float]:
+    """Notes a second to aim at for each difficulty in a song of middling energy."""
+    return {rank: float(nps) * _RANK_LIFT.get(rank, 1.0)
+            for rank, nps in stats.get("rank_median_nps", {}).items()}
+
+
+def song_density(mel: np.ndarray) -> float:
+    """How many more or fewer notes than usual people put into a song like this one.
+
+    Fitted to 1000 well rated songs: full, unbroken sound and many hits make maps denser, the
+    tempo does not. Only differences inside the song count, so the volume of the file does not.
+    """
+    mel = mel.astype(np.float32)
+    loud = mel.mean(axis=1)
+    heard = loud > np.percentile(loud, 95) - 4.0  # without silence, breaks and fades
+    if heard.sum() < 2:
+        return 1.0
+    hits = np.maximum(np.diff(mel, axis=0), 0.0).mean(axis=1)[heard[1:]]
+    full = float(mel[heard].mean() - np.percentile(mel[heard].max(axis=1), 95))
+    return float(np.clip(np.exp(0.152 * full + 2.138 * float(hits.mean()) + 0.561), *_SONG_RANGE))
+
+
 def pick_rank(nps: float, stats: dict) -> str:
-    medians = stats.get("rank_median_nps", {})
+    medians = rank_nps(stats)
     known = [r for r in _RANKS if r in medians]
     if not known:
         return "Expert"
     return min(known, key=lambda r: abs(float(medians[r]) - nps))
 
 
-def pick_njs(nps: float, stats: dict) -> tuple[float, float]:
-    return lookup(stats, "njs_by_bin", nps), lookup(stats, "njs_offset_by_bin", nps)
+def pick_njs(rank: str, nps: float) -> float:
+    """Note jump speed for this difficulty, a little higher in a denser map."""
+    usual, njs, _ = RANK_PACE[rank]
+    return float(round(njs * (nps / usual) ** NJS_BY_DENSITY))
 
 
-def base_half_jump_beats(bpm: float, njs: float) -> float:
-    """The game's half jump duration in beats before the start-beat offset is applied."""
-    beat = 60.0 / bpm
-    hjd = 4.0
-    while njs * beat * hjd > 17.999:
-        hjd /= 2.0
-    return hjd
+def reaction_time(rank: str, nps: float) -> float:
+    """Seconds from a note's spawn to its hit for this difficulty, a little less in a denser map."""
+    usual, _, seconds = RANK_PACE[rank]
+    return seconds * (nps / usual) ** REACTION_BY_DENSITY
 
 
-def reaction_time(nps: float) -> float:
-    """Human-median seconds from a note's spawn to its hit, for this density."""
-    i = int(np.clip(np.searchsorted(REACTION_NPS_EDGES, nps, side="right") - 1,
-                    0, len(REACTION_S_BY_BIN) - 1))
-    return REACTION_S_BY_BIN[i]
-
-
-def reaction_offset(nps: float, njs: float, bpm: float) -> float:
-    """Start-beat offset giving the human-median reaction time for this density.
+def reaction_offset(seconds: float, njs: float, bpm: float) -> float:
+    """Start-beat offset that gives this reaction time.
 
     An offset in beats means a different time at every BPM, and the detected BPM is often half
     the real one, so the offset is solved from a reaction time in seconds instead.
     """
-    wanted = reaction_time(nps) / (60.0 / bpm)
     base = base_half_jump_beats(bpm, njs)
-    return round(max(wanted, MIN_HALF_JUMP_BEATS) - base, 3)
+    return round(max(seconds / (60.0 / bpm), MIN_HALF_JUMP_BEATS) - base, 3)
 
 
 def _measured_nps(notes: Sequence[Note]) -> float:
@@ -428,6 +454,7 @@ def generate_map(
     layer_stats: dict | None = None,
     lights_rules: bool = False,
     wall_art: bool = False,
+    in_game: Sequence[str] | None = None,
     ffmpeg_path: Path | None = None,
     progress: ProgressCallback | None = None,
     is_cancelled: CancelCheck | None = None,
@@ -450,11 +477,11 @@ def generate_map(
 
     if levels is not None:
         ranks = parse_levels(levels)
-        medians = stats.get("rank_median_nps", {})
+        medians = rank_nps(stats)
         missing_ranks = [r for r in ranks if r not in medians]
         if missing_ranks:
             raise GenerateError(f"checkpoint stats missing median nps for rank(s): {', '.join(missing_ranks)}")
-        targets = [(r, float(medians[r])) for r in ranks]
+        targets = [(r, medians[r]) for r in ranks]
         if len({t for _, t in targets}) != len(targets):
             raise GenerateError("selected levels map to identical median nps")
     else:
@@ -476,7 +503,7 @@ def generate_map(
     if float(np.abs(audio).max()) < SILENCE_PEAK:
         raise GenerateError("audio is silent")
     key = song_key(audio_path) if "auto" in (environment, colors) else ""
-    environment, palette = resolve_look(key, environment, colors)
+    environment, palette = resolve_look(key, environment, colors, in_game)
     base_grid: Grid = detect_grid(audio)
     warp = None
     if not base_grid.steady:
@@ -486,6 +513,9 @@ def generate_map(
             warp, audio, base_grid = moving
             duration_s = len(audio) / SAMPLE_RATE
     mel = log_mel(audio)
+    if levels is not None:  # a density asked for by hand stays as it is
+        energy = song_density(mel)
+        targets = [(rank, round(target * energy, 2)) for rank, target in targets]
     _check_cancel(is_cancelled)
     tracker.emit("analyzing", 10)
 
@@ -497,6 +527,7 @@ def generate_map(
     _check_cancel(is_cancelled)
     tracker.emit("analyzing", 15)
 
+    ending = find_ending(mel, base_grid.bpm, base_grid.offset_s) if base_grid.steady else None
     models = layer_models or LayerModels()
     built: list[_BuiltLevel] = []
     n_targets = len(targets)
@@ -528,10 +559,15 @@ def generate_map(
             measured = _measured_nps(notes)
         else:
             flow_report = FlowReport(level=0)
+        if grid.steady:
+            ended = finish(notes, ending, grid.bpm, grid.offset_s, mask_cfg)
+            if len(check_exact(ended, mask_cfg).hard) <= len(check_exact(notes, mask_cfg).hard):
+                notes = ended
+                measured = _measured_nps(notes)
         tracker.emit("notes", band_end)
 
-        njs, _ = pick_njs(target_nps, stats)
-        njs_offset = reaction_offset(target_nps, njs, grid.bpm)
+        njs = pick_njs(rank, target_nps)
+        njs_offset = reaction_offset(reaction_time(rank, target_nps), njs, grid.bpm)
         orn_level = auto_ornaments_level(target_nps) if ornaments is None else ornaments
         _check_cancel(is_cancelled)
         if orn_level > 0 and models.ornaments is not None and layer_stats is not None:
@@ -563,27 +599,28 @@ def generate_map(
         )
         dodged = add_dodges(
             lv.notes, mel, base_grid.bpm, lv.grid.offset_s, duration_s, decor_level, seed,
-            reaction_time(lv.target_nps), lv.target_nps, arcs=lv.arcs, chains=lv.chains,
+            reaction_time(lv.rank, lv.target_nps), lv.target_nps, arcs=lv.arcs, chains=lv.chains,
             obstacles=lv.obstacles, bombs=lv.bombs,
         )
         lv.obstacles, lv.bombs, lv.dodges = dodged.obstacles, dodged.bombs, dodged.shows
         shown = add_shows(
             lv.notes, mel, base_grid.bpm, lv.grid.offset_s, duration_s, decor_level, seed,
-            reaction_time(lv.target_nps), lv.target_nps, styles, arcs=lv.arcs, chains=lv.chains,
+            reaction_time(lv.rank, lv.target_nps), lv.target_nps, styles, arcs=lv.arcs, chains=lv.chains,
             obstacles=lv.obstacles, bombs=lv.bombs, keep_clear=dodged.shows,
         )
         lv.arcs, lv.obstacles, lv.bombs = shown.arcs, shown.obstacles, shown.bombs
         lv.arcs = soften_arcs(lv.arcs, lv.target_nps, base_grid.bpm)
         lv.obstacles, motifs = add_motifs(
             lv.notes, mel, base_grid.bpm, lv.grid.offset_s, duration_s, decor_level, seed,
-            reaction_time(lv.target_nps), lv.target_nps, styles, arcs=lv.arcs, chains=lv.chains,
+            reaction_time(lv.rank, lv.target_nps), lv.target_nps, styles, arcs=lv.arcs, chains=lv.chains,
             obstacles=lv.obstacles, bombs=lv.bombs, shows=(*dodged.shows, *shown.shows),
         )
         looked_at = (*dodged.shows, *shown.shows)
         n_outer = n_art = 0
         if decor_level > 0:
             outer, _ = add_outer_walls(
-                lv.notes, mel, base_grid.bpm, lv.grid.offset_s, duration_s, decor_level, seed,
+                lv.notes, mel, base_grid.bpm, lv.grid.offset_s, duration_s,
+                _AUTO_OUTER if ornaments is None else decor_level, seed,
                 lv.target_nps, styles, obstacles=lv.obstacles, shows=looked_at,
             )
             lv.obstacles = sorted([*lv.obstacles, *outer], key=lambda o: (o.time_s, o.x, o.y))
@@ -603,14 +640,21 @@ def generate_map(
     decor_rep = _merge_decor_reports([lv.decor_report for lv in built])
 
     _check_cancel(is_cancelled)
-    light_events, lights_rep = generate_lights(
-        models, mel, densest.notes, densest.target_nps, base_grid.bpm,
-        densest.grid.offset_s, duration_s, lights, layer_stats, seed, device,
-        use_rules=lights_rules, is_cancelled=is_cancelled,
-    )
-    group_lights = build_group_lights(
-        light_events, densest.notes, environment, bpm=base_grid.bpm, offset_s=densest.grid.offset_s,
+    show = None if lights_rules else build_basic_show(
+        densest.notes, mel, environment, bpm=base_grid.bpm, offset_s=densest.grid.offset_s,
         duration_s=duration_s, level=lights, seed=seed,
+    )
+    if show is not None:
+        light_events, lights_rep = show, lights_report(requested=len(show), placed=len(show))
+    else:
+        light_events, lights_rep = generate_lights(
+            models, mel, densest.notes, densest.target_nps, base_grid.bpm,
+            densest.grid.offset_s, duration_s, lights, layer_stats, seed, device,
+            use_rules=lights_rules, is_cancelled=is_cancelled,
+        )
+    group_lights = build_group_lights(
+        densest.notes, mel, environment, bpm=base_grid.bpm, offset_s=densest.grid.offset_s,
+        duration_s=duration_s, level=lights, seed=seed, colors=palette,
     )
 
     for lv in built:

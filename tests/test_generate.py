@@ -10,18 +10,21 @@ import torch
 from bsmaker import generate as G
 from bsmaker.audio.beats import Grid
 from bsmaker.formats.events import to_events
+from bsmaker.audio.decode import decode_mono
+from bsmaker.audio.mel import log_mel
 from bsmaker.formats.layer_tokens import WALL_VOCAB
 from bsmaker.formats.model import Bomb, Layers, Note, Obstacle
 from bsmaker.formats.reader import read_map
 from bsmaker.generate import (
-    GenerateError, auto_ornaments_level, base_half_jump_beats, generate_map, pick_njs,
-    pick_rank, reaction_offset, safe_title)
+    RANK_PACE, GenerateError, auto_ornaments_level, base_half_jump_beats, generate_map, pick_njs,
+    pick_rank, rank_nps, reaction_offset, reaction_time, safe_title, song_density)
 from bsmaker.layers_generate import LayerModels
 from bsmaker.models.layers.spec import LIGHTS, channel_mask, decor_spec
 from bsmaker.models.layers.what import LoadedWhat, WhatConfig, WhatModel
 from bsmaker.models.layers.when import LoadedWhen, WhenConfig, WhenModel
 from bsmaker.models.ornaments.model import OrnamentConfig, OrnamentModel
 from bsmaker.models.ornaments.sample import LoadedOrnaments
+from bsmaker.wallart import add_outer_walls
 from bsmaker.models.pattern.model import PatternConfig, PatternModel
 from bsmaker.models.pattern.sample import LoadedPattern, SampleReport
 from bsmaker.models.timing.decode import LoadedTiming
@@ -142,6 +145,7 @@ def test_later_round_below_min_events_keeps_best_attempt(models, tmp_path, monke
         return 2.0 + np.arange(n) * (30.0 / n)
 
     monkeypatch.setattr(G, "predict_events", fake_predict)
+    monkeypatch.setattr(G, "find_ending", lambda *a: None)  # counts the notes of the round itself
     _stub_sampler(monkeypatch)
     res = _gen(models, write_audio(tmp_path / "a.wav"), tmp_path / "out", nps=4.0)
     assert len(calls) == 2 and res.density_rounds == 2 and res.n_notes == 240
@@ -197,13 +201,11 @@ def test_density_warning_when_not_reached(models, tmp_path, monkeypatch):
     assert any("density" in w for w in res.warnings)
 
 
-def test_pick_rank_and_njs_from_stats():
+def test_pick_rank_from_stats():
     assert pick_rank(1.2, STATS) == "Easy"
     assert pick_rank(4.0, STATS) == "Hard"
     assert pick_rank(9.0, STATS) == "ExpertPlus"
     assert pick_rank(4.0, {}) == "Expert"
-    assert pick_njs(2.0, STATS) == (12.0, 0.0)
-    assert pick_njs(5.0, STATS) == (16.0, 0.5)
 
 
 def test_require_stats_names_missing_keys():
@@ -266,23 +268,48 @@ def _reaction_s(bpm: float, njs: float, offset: float) -> float:
 
 
 def test_reaction_offset_gives_the_same_time_at_half_and_full_tempo():
-    # nps 6 -> 0.580 s whatever BPM the grid detection reports
-    for bpm in (110.0, 220.0, 174.0, 87.0):
-        assert _reaction_s(bpm, 18.0, reaction_offset(6.0, 18.0, bpm)) == pytest.approx(0.580, abs=0.002)
+    for bpm in (110.0, 220.0, 174.0, 87.0):  # whatever BPM the grid detection reports
+        assert _reaction_s(bpm, 18.0, reaction_offset(0.58, 18.0, bpm)) == pytest.approx(0.58, abs=0.002)
 
 
-def test_reaction_offset_follows_density():
-    slow = _reaction_s(128.0, 14.0, reaction_offset(3.0, 14.0, 128.0))
-    fast = _reaction_s(128.0, 19.0, reaction_offset(8.0, 19.0, 128.0))
-    assert slow == pytest.approx(0.863, abs=0.002) and fast == pytest.approx(0.528, abs=0.002)
-
-
-def test_reaction_offset_clamps_outside_the_bins_and_at_the_game_minimum():
-    assert reaction_offset(0.1, 10.0, 120.0) == reaction_offset(1.0, 10.0, 120.0)
-    assert reaction_offset(20.0, 21.0, 120.0) == reaction_offset(10.0, 21.0, 120.0)
-    # 30 BPM: 0.483 s is 0.24 beats, below the game's 0.25-beat floor
-    off = reaction_offset(10.0, 21.0, 30.0)
+def test_reaction_offset_stops_at_the_game_minimum():
+    # 30 BPM: 0.48 s is 0.24 beats, below the game's 0.25-beat floor
+    off = reaction_offset(0.48, 21.0, 30.0)
     assert base_half_jump_beats(30.0, 21.0) + off == pytest.approx(0.25, abs=1e-3)
+
+
+def test_speed_goes_with_the_difficulty_more_than_with_density():
+    assert [pick_njs(r, n) for r, (n, _, _) in RANK_PACE.items()] == [11, 12, 14, 16, 18]
+    # as many notes a second, but an Expert+ flies faster than a Hard
+    assert pick_njs("ExpertPlus", 5.0) - pick_njs("Hard", 5.0) >= 2
+    assert reaction_time("ExpertPlus", 5.0) < reaction_time("Hard", 5.0)
+    # a fifth more notes in the same difficulty changes little
+    assert pick_njs("ExpertPlus", 7.1) - pick_njs("ExpertPlus", 5.9) <= 1
+    assert reaction_time("ExpertPlus", 7.1) == pytest.approx(0.53, abs=0.01)
+
+
+def _song(hit_every: int, hit: float, body: float) -> np.ndarray:
+    """A mel of one loud band over a body of sound, with a hit every few frames."""
+    mel = np.full((4000, 80), body, np.float32)
+    mel[:, 10] = 7.0
+    mel[::hit_every] += hit
+    return mel
+
+
+def test_song_density_follows_the_energy_and_not_the_volume():
+    calm, busy = _song(80, 1.0, -2.5), _song(6, 2.0, 2.0)
+    assert song_density(calm) < song_density(busy)
+    assert song_density(calm + 1.5) == pytest.approx(song_density(calm), abs=0.01)
+    for mel in (calm, busy, np.zeros((1, 80), np.float32), np.full((500, 80), -11.5, np.float16)):
+        assert 0.92 <= song_density(mel) <= 1.15
+
+
+def test_every_difficulty_aims_above_the_human_median_and_they_never_cross():
+    human = {"Easy": 1.55, "Normal": 2.27, "Hard": 3.15, "Expert": 4.03, "ExpertPlus": 4.97}
+    ours = rank_nps({"rank_median_nps": human})
+    assert all(0.92 * ours[r] > human[r] for r in human) and ours["ExpertPlus"] == pytest.approx(6.2, abs=0.05)
+    assert list(ours.values()) == sorted(ours.values())
+    assert rank_nps({}) == {}
 
 
 GOLDEN_GEN = Path(__file__).parent / "fixtures" / "generate_golden"
@@ -338,6 +365,7 @@ def test_all_layers_off_is_byte_identical_to_pre_change_output(models, tmp_path,
     monkeypatch.setattr(G, "sample_notes", sample_pre_f6)
     monkeypatch.setattr(G, "plan_rhythm", lambda planned, *a, **kw: (planned, None))
     monkeypatch.setattr(G, "gate_audible", lambda t, *a, **kw: t)  # golden predates the audible gate
+    monkeypatch.setattr(G, "find_ending", lambda *a: None)  # ... and the endings
     from bsmaker.models.timing import decode as TD
     for name, value in (("DENSITY_ALPHA", 0.9), ("EMPTY_BAR_SHARE", 0.07), ("MAX_EMPTY_RUN", 10**6)):
         monkeypatch.setattr(TD, name, value)  # the density settings of that time
@@ -368,17 +396,19 @@ def test_multi_level_produces_two_files_and_one_info(models, tmp_path):
         "Info.dat", "EasyStandard.dat", "ExpertPlusStandard.dat", "song.egg", "cover.png",
     }
     assert [lv.rank for lv in res.levels] == ["Easy", "ExpertPlus"]
-    assert [lv.target_nps for lv in res.levels] == [1.0, 6.0]
+    easy, plus = (lv.target_nps for lv in res.levels)
+    energy = song_density(log_mel(decode_mono(audio)))
+    assert (easy, plus) == (round(1.1 * energy, 2), round(7.5 * energy, 2))
 
     info = json.loads((res.folder / "Info.dat").read_text(encoding="utf-8"))
     assert info["_environmentName"] == "NiceEnvironment"
     bms = info["_difficultyBeatmapSets"][0]["_difficultyBeatmaps"]
     assert [bm["_difficulty"] for bm in bms] == ["Easy", "ExpertPlus"]
-    assert bms[0]["_noteJumpMovementSpeed"] == 12.0
-    assert bms[1]["_noteJumpMovementSpeed"] == 16.0
+    assert bms[0]["_noteJumpMovementSpeed"] == pick_njs("Easy", easy)
+    assert bms[1]["_noteJumpMovementSpeed"] == pick_njs("ExpertPlus", plus)
 
     # Same seed on single-level matches the corresponding difficulty's notes
-    single_easy = _gen(models, audio, tmp_path / "single", nps=1.0, seed=1)
+    single_easy = _gen(models, audio, tmp_path / "single", nps=easy, seed=1)
     multi_map = read_map(res.folder, layers=True)
     single_map = read_map(single_easy.folder, layers=True)
     assert multi_map.difficulties[0].notes == single_map.difficulties[0].notes
@@ -411,16 +441,19 @@ def test_all_layers_present_and_rule_clean_with_tiny_models(models, tmp_path):
     assert res.lights_report is not None and res.lights_report["used_rules"] is False
 
 
-def test_auto_ornaments_level_and_per_level_ornaments(models, tmp_path):
+def test_auto_ornaments_level_and_per_level_ornaments(models, tmp_path, monkeypatch):
+    outer = []
+    monkeypatch.setattr("bsmaker.generate.add_outer_walls",
+                        lambda *args, **kw: (outer.append(args[5]), add_outer_walls(*args, **kw))[1])
     assert auto_ornaments_level(0.5) == 2
-    assert auto_ornaments_level(4.49) == 2
-    assert auto_ornaments_level(4.5) == 1
-    assert auto_ornaments_level(7.0) == 1
-    assert auto_ornaments_level(7.01) == 0
+    assert auto_ornaments_level(5.29) == 2
+    assert auto_ornaments_level(5.3) == 1
+    assert auto_ornaments_level(8.0) == 1
+    assert auto_ornaments_level(8.01) == 0
 
     stats_hi = {
         **STATS,
-        "rank_median_nps": {"Easy": 2.0, "ExpertPlus": 8.0},
+        "rank_median_nps": {"Easy": 2.0, "ExpertPlus": 9.0},
     }
     audio = write_audio(tmp_path / "My Song.wav", seconds=45.0)
     lm = make_layer_models()
@@ -432,9 +465,10 @@ def test_auto_ornaments_level_and_per_level_ornaments(models, tmp_path):
     )
     by_rank = {lv.rank: lv for lv in res.levels}
     assert by_rank["Easy"].n_arcs > 0 and by_rank["Easy"].n_chains > 0
-    # ExpertPlus is > 7.0 nps -> auto ornaments level 0
+    # ExpertPlus is > 8.0 nps -> auto ornaments level 0
     assert by_rank["ExpertPlus"].n_arcs == 0 and by_rank["ExpertPlus"].n_chains == 0
     assert res.n_walls > 0  # but dense maps keep some walls
+    assert outer == [2, 2]  # and have as many beside the track as the others
 
 
 def test_generate_map_validation_errors(models, tmp_path):
@@ -740,6 +774,7 @@ def test_song_with_a_moving_beat_is_mapped_at_constant_tempo_and_moved_back(mode
     monkeypatch.setattr(G, "detect_grid", lambda audio: next(grids))
     monkeypatch.setattr(G, "follow_beat", lambda audio: warp)
     monkeypatch.setattr(G, "settle", lambda w, events, g: w)
+    monkeypatch.setattr(G, "find_ending", lambda *a: None)  # it may add a last note of its own
     seen = []
     real = G.sample_notes
 
@@ -754,6 +789,25 @@ def test_song_with_a_moving_beat_is_mapped_at_constant_tempo_and_moved_back(mode
     planned = np.concatenate(seen)
     assert np.abs(warp.to_flat(written)[:, None] - planned).min(axis=1).max() < 2e-3
     assert np.abs(written[:, None] - planned).min(axis=1).max() > 0.02
+
+
+def test_the_ending_changes_only_the_end(models, tmp_path, monkeypatch):
+    from bsmaker.ending import STOP, Ending, Hit
+
+    audio = write_audio(tmp_path / "song.wav")
+
+    def notes(out, ending):
+        monkeypatch.setattr(G, "find_ending", lambda *a: ending)
+        return read_map(_gen(models, audio, tmp_path / out).folder).difficulties[0].notes
+
+    def key(n):
+        return round(n.time_s, 4), n.x, n.y, n.color, n.direction
+
+    plain = notes("plain", None)
+    cut = plain[-6].time_s
+    ended = notes("ended", Ending(STOP, cut, (), (Hit(cut, 1.0, 0.0),)))
+    assert [key(n) for n in plain if n.time_s < cut - 1e-3] == [key(n) for n in ended if n.time_s < cut - 1e-3]
+    assert ended[-1].time_s == pytest.approx(cut, abs=1e-3)
 
 
 def test_moving_beat_that_does_not_flatten_falls_back(models, tmp_path, monkeypatch):

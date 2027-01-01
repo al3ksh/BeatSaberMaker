@@ -55,8 +55,8 @@ def test_engine_info_and_shutdown(tmp_path: Path) -> None:
     assert "tech" in info["data"]["styles"]
     palettes = info["data"]["palettes"]
     assert [p["id"] for p in palettes] == [p.id for p in PALETTES]
-    assert palettes[0] == {"id": "white-black", "label": "White + black",
-                           "left": "#d1d1d6", "right": "#1a1a1f"}
+    assert palettes[0] == {"id": "white-black", "label": "White + dark violet",
+                           "left": "#d1d1d6", "right": "#4c1a8c"}
 
 
 def test_engine_generate_progress_result_and_vram_release(tmp_path: Path, monkeypatch) -> None:
@@ -72,7 +72,7 @@ def test_engine_generate_progress_result_and_vram_release(tmp_path: Path, monkey
     msgs = _run_cmds(cfg, [
         {"id": "g1", "cmd": "generate", "audio_path": str(audio), "out_dir": str(out_dir),
          "nps": 3.0, "styles": ["tech"], "seed": 1, "title": "Song", "artist": "Artist",
-         "lights": 2, "environment": "DefaultEnvironment"},
+         "lights": 2, "environment": "GlassDesertEnvironment"},
         {"id": "s1", "cmd": "shutdown"},
     ])
     progress = [m for m in msgs if m["id"] == "g1" and m["type"] == "progress"]

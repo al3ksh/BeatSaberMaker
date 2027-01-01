@@ -14,7 +14,16 @@ export interface SelectOption {
   short?: string;
   /** CSS colours shown as small dots before the label. */
   swatches?: string[];
+  /** Shown beside the list while the option is pointed at. */
+  picture?: string;
+  /** Why it cannot be chosen; it can still be pointed at. */
+  disabled?: string;
 }
+
+/** Where the picture starts, counted from the list's left edge, and the room kept to the window's edge. */
+const PICTURE_LEFT = 258;
+const PICTURE_MARGIN = 14;
+const PICTURE_WIDTH = 320;
 
 function Swatches({ colors }: { colors: string[] }) {
   return (
@@ -49,12 +58,19 @@ export function Select({
   caption?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [pointed, setPointed] = useState<string | null>(null);
+  const [pictureWidth, setPictureWidth] = useState(PICTURE_WIDTH);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const selected = options.find((o) => o.value === value) ?? options[0];
+  const shown = open ? options.find((o) => o.value === pointed && o.picture) : undefined;
 
   useEffect(() => {
     if (!open) return;
+    const left = rootRef.current?.getBoundingClientRect().left ?? 0;
+    setPictureWidth(
+      Math.min(PICTURE_WIDTH, window.innerWidth - left - PICTURE_LEFT - PICTURE_MARGIN),
+    );
     rootRef.current?.querySelector<HTMLElement>('li[aria-selected="true"] button')?.focus();
     function onPointerDown(ev: MouseEvent) {
       if (!rootRef.current?.contains(ev.target as Node)) setOpen(false);
@@ -115,18 +131,35 @@ export function Select({
             <li key={opt.value} role="option" aria-selected={opt.value === value}>
               <button
                 type="button"
+                onMouseEnter={() => setPointed(opt.value)}
+                onFocus={() => setPointed(opt.value)}
+                aria-disabled={opt.disabled ? true : undefined}
                 onClick={() => {
+                  if (opt.disabled) return;
                   onChange(opt.value);
                   close();
                 }}
               >
                 {opt.swatches && <Swatches colors={opt.swatches} />}
-                <span className="truncate">{opt.label}</span>
+                {opt.disabled ? (
+                  <span className="why">
+                    <span className="truncate">{opt.label}</span>
+                    <small>{opt.disabled}</small>
+                  </span>
+                ) : (
+                  <span className="truncate">{opt.label}</span>
+                )}
                 {opt.value === value && <Check aria-hidden="true" />}
               </button>
             </li>
           ))}
         </ul>
+      )}
+      {shown && (
+        <figure className="peek" style={{ left: PICTURE_LEFT, width: pictureWidth }} aria-hidden="true">
+          <img key={shown.value} src={shown.picture} alt="" />
+          <figcaption>{shown.label}</figcaption>
+        </figure>
       )}
     </div>
   );

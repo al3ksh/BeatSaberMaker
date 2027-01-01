@@ -963,6 +963,10 @@
 .hands p {
   font-size: 14px;
 }
+.hint .link {
+  font-weight: 700;
+  text-decoration: underline;
+}
 .opts {
   display: flex;
   flex-wrap: wrap;
@@ -1002,6 +1006,10 @@
 }
 .opt b {
   font-size: 15px;
+}
+.opt[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.45;
 }
 .opt.square {
   width: 54px;
@@ -1149,6 +1157,34 @@
   right: 0;
   width: 170px;
 }
+.peek {
+  position: absolute;
+  z-index: 41;
+  bottom: calc(100% + 8px);
+  margin: 0;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--side);
+  box-shadow: 0 0 0 1.5px var(--line), 0 14px 34px rgb(0 0 0 / 0.45);
+  pointer-events: none;
+}
+.peek img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  animation: peek 0.18s var(--out);
+}
+.peek figcaption {
+  padding: 9px 12px;
+  font-size: 14px;
+  font-weight: 700;
+}
+@keyframes peek {
+  from {
+    opacity: 0;
+  }
+}
 .select li button {
   display: flex;
   align-items: center;
@@ -1168,6 +1204,19 @@
   width: 16px;
   height: 16px;
   margin-left: auto;
+}
+.select li button[aria-disabled="true"] {
+  cursor: default;
+}
+.select li button[aria-disabled="true"] > span {
+  opacity: 0.5;
+}
+.select li .why {
+  display: grid;
+  min-width: 0;
+}
+.select li .why small {
+  font-size: 12.5px;
 }
 
 .go {
@@ -2079,10 +2128,12 @@
 }
 .stage > :nth-child(5),
 .card:nth-child(n + 5),
-.list > :nth-child(n + 5) {
+.list > :nth-child(n + 5),
+.sets > :nth-child(5) {
   animation-delay: 180ms;
 }
-.stage > :nth-child(n + 6) {
+.stage > :nth-child(n + 6),
+.sets > :nth-child(n + 6) {
   animation-delay: 225ms;
 }
 .toast {

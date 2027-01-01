@@ -98,7 +98,7 @@ def test_outer_walls_stay_far_out_and_within_budget(level):
         assert walls and sum(report.values()) == len(walls)
         for w in walls:
             assert w.x >= -9 and w.x + w.w <= -2 or w.x >= 6 and w.x + w.w <= 13
-            assert w.y in (0, 1, 2) and 1 <= w.h <= 5 and w.duration_s > 0 and not wall_cells(w)
+            assert w.y >= 0 and w.h >= 1 and w.y + w.h <= 5 and w.duration_s > 0 and not wall_cells(w)
             assert 0 <= w.time_s and w.time_s + w.duration_s <= DURATION
             assert all(isinstance(v, int) for v in (w.x, w.y, w.w, w.h))
         assert alive(walls) <= W.OUTER_ALIVE
@@ -184,7 +184,7 @@ def test_art_walls_stay_outside_the_window_and_within_budget():
                 for (ax, ay), (bx, by) in zip(c, c[1:] + c[:1]):
                     px, py = ax + (bx - ax) * k / 20, ay + (by - ay) * k / 20
                     assert abs(px) >= W.CLEAR_X - 2e-3 or py >= W.CLEAR_Y - 2e-3
-    assert seen == set(W.ART_FIGURES)
+    assert seen == set(W.ART_FIGURES) - {"rain"}  # only for fast songs
     assert all(w.color is None for w in art(palette=None)[0])
 
 
@@ -207,6 +207,7 @@ def test_writer_art_walls_and_requirements(tmp_path):
     plain = LevelData("Expert", 16.0, 0.0, notes()[:4], obstacles=[wall])
     beatmap, diff = _write(tmp_path / "BSM - a", plain, PALETTES[0])
     assert "_requirements" not in beatmap["_customData"] and len(diff["obstacles"]) == 1
+    assert "customData" not in diff["obstacles"][0]
 
     level = LevelData("Expert", 16.0, 0.0, notes()[:4], obstacles=[wall], art=pieces)
     beatmap, diff = _write(tmp_path / "BSM - b", level, PALETTES[0])
@@ -214,14 +215,15 @@ def test_writer_art_walls_and_requirements(tmp_path):
     assert beatmap["_customData"]["_suggestions"] == ["Chroma"]
     assert "_obstacleColor" in beatmap["_customData"] and "_colorLeft" in beatmap["_customData"]
     first, plain_wall, last = diff["obstacles"]
-    assert plain_wall == {"b": 4.0, "x": -5, "y": 0, "d": 2.0, "w": 1, "h": 3}
+    assert plain_wall == {"b": 4.0, "x": -5, "y": 0, "d": 2.0, "w": 1, "h": 3,
+                          "customData": {"noteJumpStartBeatOffset": 2.4}}  # seen 2.2 s ahead, the notes 1 s
     assert first == {"b": 2.0, "x": 0, "y": 0, "d": 0.3, "w": 1, "h": 1, "customData": {
         "coordinates": [-5.0, 6.0], "size": [0.2, 2.0, 0.3], "uninteractable": True,
-        "animation": {"dissolve": [[0, 0], [1, 0.12]]}}}
+        "noteJumpStartBeatOffset": 2.4, "animation": {"dissolve": [[0, 0], [1, 0.12]]}}}
     custom = last["customData"]
     assert custom["coordinates"] == [4.123, 0.0] and custom["localRotation"] == [0, 0, 12.5]
     assert custom["color"] == [1.0, 0.5, 0.25, 1]
-    assert custom["animation"]["scale"] == [[0.05, 1, 1, 0.25], [1, 1, 1, 0.42, "easeOutBack"]]
+    assert custom["animation"]["scale"] == [[0.05, 1, 1, 0.12], [1, 1, 1, 0.3, "easeOutBack"]]
 
     # scenery stands elsewhere than its x and y say: reading a map leaves it out of the walls
     read = read_map(tmp_path / "BSM - b", layers=True).difficulties[0].layers.obstacles
@@ -243,7 +245,7 @@ def test_writer_rejects_bad_art_walls(tmp_path, bad):
         _write(tmp_path / "BSM - t", level)
 
 
-@pytest.mark.parametrize("x", [-10, -2 - 1, 6, 12])
+@pytest.mark.parametrize("x", [-10, *range(-9, -1), *range(4, 13)])
 def test_writer_range_of_outer_walls(tmp_path, x):
     level = LevelData("Expert", 16.0, 0.0, notes()[:4], obstacles=[Obstacle(2.0, 4.0, 1.0, 2.0, x, 0, 1, 3)])
     if x == -10:
@@ -251,6 +253,13 @@ def test_writer_range_of_outer_walls(tmp_path, x):
             _write(tmp_path / "BSM - t", level)
     else:
         _write(tmp_path / "BSM - t", level)
+
+
+def test_writer_lets_only_far_walls_hang_high(tmp_path):
+    high = lambda x: LevelData("Expert", 16.0, 0.0, notes()[:4], obstacles=[Obstacle(2.0, 4.0, 1.0, 2.0, x, 4, 1, 1)])  # noqa: E731
+    _write(tmp_path / "BSM - far", high(-4))
+    with pytest.raises(ValueError):
+        _write(tmp_path / "BSM - near", high(0))
 
 
 def test_tempo_change_moves_art_walls():
@@ -277,3 +286,53 @@ def test_generate_writes_art_only_when_asked(tmp_path):
     beats = [o["b"] for o in dat["obstacles"]]
     assert beats == sorted(beats)
     assert "customData" not in (plain.folder / f"{plain.rank}Standard.dat").read_text("utf-8")
+
+
+@pytest.mark.parametrize("name, looks", [("diamonds", W._DIAMOND), ("pyramids", W._PYRAMID), ("doorways", W._DOORWAY)])
+def test_silhouettes_come_out_whole(name, looks, monkeypatch):
+    monkeypatch.setattr(W, "_OUTER_POOLS", dict.fromkeys(W._OUTER_POOLS, (name,)))
+    walls, report = outer(level=3)
+    assert report[name] >= 4 * len(looks)
+    at = {}
+    for w in walls:
+        if w.x <= -3:
+            at.setdefault(w.time_s, {})[-3 - w.x] = (w.y, w.h)
+    whole = [t for t, seen in at.items() if tuple(seen[c] for c in sorted(seen)) == tuple(looks)]
+    assert len(whole) * 2 * len(looks) >= 0.85 * report[name]
+
+
+@pytest.mark.parametrize("name", [n for n in W.OUTER_FIGURES if n not in ("burst", "stairs", "funnel", "rain")])
+def test_every_figure_can_carry_a_song(name, monkeypatch):
+    monkeypatch.setattr(W, "_OUTER_POOLS", dict.fromkeys(W._OUTER_POOLS, (name,)))
+    walls, report = outer(level=2)
+    assert report[name] >= 8 and len({w.x for w in walls}) >= 2
+
+
+def test_fast_drops_get_a_rain_of_small_walls():
+    fast = lambda make, *more: make(notes(), mel(), 180.0, 0.0, DURATION, *more)
+    walls, report = fast(W.add_outer_walls, 2, 0, 4.0)
+    rain = [w for w in walls if w.h == 1 and w.duration_s <= 0.3 + 1e-6 and 6 * BLOCK <= w.time_s < 7 * BLOCK]
+    assert report["rain"] > 100 and len(rain) > 5 * BLOCK  # many a second
+    assert alive(walls) <= W.RAIN_ALIVE and not any(wall_cells(w) for w in walls)
+    thin, report = fast(W.add_wall_art, 0, 4.0, PALETTES[0])
+    assert report["rain"] > 60 and all(W.is_clear(w.x, w.y, w.w, w.h, w.angle) for w in thin)
+    assert "rain" not in outer()[1] and "rain" not in art()[1]
+
+
+def test_the_rain_stays_special():
+    s = [W.Section(12.0 * k, 12.0 * k + 12, 0, 0.9, "high", False, k == 9, 0) for k in range(20)]
+    music = W._Music(notes(), mel(), 180.0, 0.0, DURATION)
+    music.hits, music.limit = lambda *_: [(k / 5, 1.0) for k in range(1200)], 240.0
+    rain = W._rains(s, music, 180.0)
+    assert {9, 10} <= rain and len(rain) <= 8 and W._rains(s, music, 120.0) == set()
+
+
+def test_a_funnel_closes_in_before_the_drop(monkeypatch):
+    monkeypatch.setattr(W, "_BUILDS", ("funnel",))
+    for seed in range(4):
+        walls = [w for w in outer(level=3, seed=seed)[0] if w.h == 5 and w.x <= -3]
+        k = PARTS.index("build")
+        rising = [w for w in walls if k * BLOCK <= w.time_s < (k + 1) * BLOCK]
+        assert rising[0].x < rising[-1].x
+        gaps = [b.time_s - a.time_s for a, b in zip(rising, rising[1:])]
+        assert min(gaps) < 0.5 * max(gaps)

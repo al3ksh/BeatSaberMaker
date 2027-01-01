@@ -41,16 +41,19 @@ def test_auto_is_deterministic():
     env, pal = resolve_look("some song", "auto", "auto")
     assert resolve_look("some song", "auto", "auto") == (env, pal)
     # pinned: a changed value means every song gets a new look
-    assert (env, pal.id) == ('FitBeatEnvironment', 'violet-white')
+    assert (env, pal.id) == ('BillieEnvironment', 'violet-white')
 
 
 def test_auto_varies_and_favours_the_recommended_palettes():
     n = 4000
-    looks = [resolve_look(f"song {i}", "auto", "auto") for i in range(n)]
+    looks = [resolve_look(f"song {i}", "auto", "auto", SUPPORTED_ENVIRONMENTS) for i in range(n)]
     envs = Counter(e for e, _ in looks)
     pals = Counter(p.id for _, p in looks)
     assert set(envs) == {e for e, w in ENVIRONMENT_WEIGHTS.items() if w}
-    assert [e for e, w in ENVIRONMENT_WEIGHTS.items() if w < 1] == ["HipHopEnvironment"]
+    unknown_game = {resolve_look(f"song {i}", "auto", "auto")[0] for i in range(n)}
+    assert set(envs) - unknown_game == {
+        "BritneyEnvironment", "Monstercat2Environment", "MetallicaEnvironment", "GridEnvironment",
+        "PrismEnvironment"}
     assert resolve_look("k", "HipHopEnvironment", "default")[0] == "HipHopEnvironment"
     assert set(pals) == {p.id for p in PALETTES}
     assert 0.45 < (pals["white-black"] + pals["violet-white"]) / n < 0.55
@@ -104,3 +107,15 @@ def test_custom_white_and_black_stay_playable():
 def test_bad_custom_colors(name):
     with pytest.raises(ValueError):
         resolve_look("", "NiceEnvironment", name)
+
+
+def test_auto_takes_only_environments_the_game_has():
+    old_game = ("DefaultEnvironment", "NiceEnvironment", "HipHopEnvironment")
+    for i in range(200):
+        free = resolve_look(f"song {i}", "auto", "auto")
+        env, pal = resolve_look(f"song {i}", "auto", "auto", old_game)
+        assert env in ("DefaultEnvironment", "NiceEnvironment")
+        assert pal == free[1]
+        if free[0] in old_game:
+            assert env == free[0]
+    assert resolve_look("song", "auto", "auto", ())[0] == "DefaultEnvironment"

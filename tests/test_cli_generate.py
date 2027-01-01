@@ -114,11 +114,11 @@ def test_cli_checkpoint_without_stats_and_unwritable_out(tmp_path, monkeypatch):
     save_checkpoint(tmp_path / "data" / "checkpoints" / "timing" / "best.pt", {
         "model": t.model.state_dict(), "model_config": asdict(t.config),
         "stats": {"coverage_median": 0.8, "nps_bins": [0.0, 100.0],
-                  "double_share_by_bin": [0.2], "mel_mean": 0.0, "mel_std": 1.0},
+                  "mel_mean": 0.0, "mel_std": 1.0},
         "step": 1, "best": {}})
     r = CliRunner().invoke(app, ["generate", str(audio), "--nps", "3", "--out",
                                  str(tmp_path / "o2"), "--device", "cpu"])
-    assert r.exit_code == 1 and "dataset stats" in r.output and "njs_by_bin" in r.output
+    assert r.exit_code == 1 and "dataset stats" in r.output and "double_share_by_bin" in r.output
 
 
 def test_cli_internal_keyerror_propagates(tmp_path, monkeypatch):

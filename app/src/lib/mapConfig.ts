@@ -16,7 +16,7 @@ export const PACK_DEFAULT_CONFIG: MapGenerationConfig = {
   wallArt: false,
 };
 
-/** What is sent to the queue: "pack" while everything is at its default, and never a style. */
+/** What is sent to the queue: "pack" while everything is at its default, and never a style or the old plain lights. */
 export function finalizeConfig(config: MapGenerationConfig): MapGenerationConfig {
   const levels = config.nps === null ? (config.levels ?? DEFAULT_LEVELS) : null;
   const isDefault =
@@ -26,7 +26,6 @@ export function finalizeConfig(config: MapGenerationConfig): MapGenerationConfig
     config.lights === 2 &&
     config.environment === "auto" &&
     (config.colors ?? "auto") === "auto" &&
-    !config.lightsRules &&
     !config.wallArt;
-  return { ...config, levels, styles: [], mode: isDefault ? "pack" : "custom" };
+  return { ...config, levels, styles: [], lightsRules: false, mode: isDefault ? "pack" : "custom" };
 }

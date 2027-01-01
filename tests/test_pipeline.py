@@ -69,6 +69,7 @@ def test_run_generate_filters_layer_warnings_by_options(tmp_path: Path) -> None:
 
     res_on = run_generate(
         pipe, audio, out_dir=tmp_path / "out2", nps=3.0, ornaments=2, lights=2,
+        environment="GlassDesertEnvironment",  # the only stage without shows of its own
     )
     assert any("ornaments" in w for w in res_on.warnings)
     assert any("lights-when" in w for w in res_on.warnings)

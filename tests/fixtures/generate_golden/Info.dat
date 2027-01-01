@@ -21,8 +21,8 @@
           "_difficulty": "Hard",
           "_difficultyRank": 5,
           "_beatmapFilename": "HardStandard.dat",
-          "_noteJumpMovementSpeed": 16.0,
-          "_noteJumpStartBeatOffset": -0.274
+          "_noteJumpMovementSpeed": 14.0,
+          "_noteJumpStartBeatOffset": -0.304
         }
       ]
     }

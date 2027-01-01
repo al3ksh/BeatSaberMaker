@@ -12,10 +12,13 @@ describe("finalizeConfig", () => {
       { lights: 3 },
       { environment: "NiceEnvironment" },
       { colors: "mono" },
-      { lightsRules: true },
     ]) {
       expect(finalizeConfig({ ...PACK_DEFAULT_CONFIG, ...change }).mode).toBe("custom");
     }
+  });
+
+  it("gives a map that was saved with the old plain lights the full ones", () => {
+    expect(finalizeConfig({ ...PACK_DEFAULT_CONFIG, lightsRules: true })).toMatchObject({ lightsRules: false, mode: "pack" });
   });
 
   it("drops saved styles and never sends levels together with a single density", () => {

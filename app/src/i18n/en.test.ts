@@ -29,7 +29,7 @@ describe("English i18n dictionary", () => {
   });
 
   it("includes labels for all supported environments, the wizard and the queue", () => {
-    expect(Object.keys(ENVIRONMENT_LABELS_EN)).toHaveLength(39);
+    expect(Object.keys(ENVIRONMENT_LABELS_EN)).toHaveLength(52);
     expect(EN.wizard.song.heading).toBe("Pick a song");
     expect(EN.nav.queue).toBe("Queue");
     expect(EN.wizard.map.generate).toBe("Generate");

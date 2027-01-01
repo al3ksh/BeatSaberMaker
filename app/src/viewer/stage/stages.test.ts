@@ -4,7 +4,7 @@ import { placeEnds } from "./moves";
 import { STAGE_KINDS, buildStage, stageKindOf } from "./stages";
 
 const ENVIRONMENTS =
-  "Default BigMirror Nice Panic BTS Origins Triangle Dragons Kaleidoscope Timbaland FitBeat Billie GreenDay KDA Interscope Monstercat Skrillex Rocket LinkinPark Halloween Gaga CrabRave Weave Pyro TheWeeknd TheSecond RockMixtape Lizzo Panic2 Dragons2 Collider EDM TheRollingStones Lattice DaftPunk Queen LinkinPark2 HipHop";
+  "Default BigMirror Nice Panic BTS Origins Triangle Dragons Kaleidoscope Timbaland FitBeat Billie GreenDay KDA Interscope Monstercat Skrillex Rocket LinkinPark Halloween Gaga CrabRave Weave Pyro TheWeeknd TheSecond RockMixtape Lizzo Panic2 Dragons2 Collider EDM TheRollingStones Lattice DaftPunk Queen LinkinPark2 HipHop GreenDayGrenade GlassDesert Halloween2 Britney Monstercat2 Metallica Grid Coldplay Prodigy HipHopMixtape2 Halloween2026 Prism RockMixtape2";
 
 describe("stages of the preview", () => {
   it("knows every background the generator uses, and falls back to the first one", () => {

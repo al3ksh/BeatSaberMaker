@@ -21,6 +21,7 @@ from bsmaker.generate import (
     auto_ornaments_level,
     generate_map,
     parse_levels,
+    rank_nps,
     require_stats,
 )
 from bsmaker.layers_generate import LayerModels, load_layer_models
@@ -160,6 +161,7 @@ def run_generate(
     colors: str = "default",
     lights_rules: bool = False,
     wall_art: bool = False,
+    in_game: Sequence[str] | None = None,
     ffmpeg_path: Path | None = None,
     progress: ProgressCallback | None = None,
     is_cancelled: CancelCheck | None = None,
@@ -172,13 +174,13 @@ def run_generate(
     parsed_levels: tuple[str, ...] | None = None
     if levels is not None:
         parsed_levels = parse_levels(levels)
-        medians = pipeline.timing.stats.get("rank_median_nps", {})
+        medians = rank_nps(pipeline.timing.stats)
         missing_r = [r for r in parsed_levels if r not in medians]
         if missing_r:
             raise GenerateError(
                 f"checkpoint stats missing median nps for rank(s): {', '.join(missing_r)}"
             )
-        target_nps_list = [float(medians[r]) for r in parsed_levels]
+        target_nps_list = [medians[r] for r in parsed_levels]
     else:
         assert nps is not None
         target_nps_list = [float(nps)]
@@ -250,6 +252,7 @@ def run_generate(
         layer_stats=pipeline.layer_stats,
         lights_rules=lights_rules,
         wall_art=wall_art,
+        in_game=in_game,
         ffmpeg_path=ffmpeg_path,
         progress=progress,
         is_cancelled=is_cancelled,

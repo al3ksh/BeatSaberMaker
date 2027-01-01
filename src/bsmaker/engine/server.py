@@ -420,6 +420,7 @@ class EngineServer:
                 colors=str(req.get("colors") or "auto"),
                 lights_rules=bool(req.get("lights_rules", False)),
                 wall_art=bool(req.get("wall_art", False)),
+                in_game=req.get("in_game"),
                 ffmpeg_path=self.cfg.ffmpeg_path,
                 progress=lambda stage, pct: self._emit({
                     "id": req_id,

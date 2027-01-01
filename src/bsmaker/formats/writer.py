@@ -102,8 +102,10 @@ def _validate(level: LevelData) -> None:
         if not o.duration_s > 0 or o.w <= 0:
             raise ValueError(f"{r}: wall {i} needs a positive duration and width: {o}")
         # over or beside the track, or far out as decoration
-        x_ok = -1 <= o.x <= 4 or (o.x >= -9 and o.x + o.w <= -2) or (o.x >= 6 and o.x + o.w <= 13)
-        if not x_ok or not 0 <= o.y <= 2 or not 1 <= o.h <= 5:
+        x_ok = -1 <= o.x <= 4 or (o.x >= -9 and o.x + o.w <= -1) or (o.x >= 5 and o.x + o.w <= 13)
+        aside = o.x + o.w <= -1 or o.x >= 5  # there it may hang as high as a full wall reaches
+        y_ok = 0 <= o.y <= 2 or (aside and 0 <= o.y and o.y + o.h <= 5)
+        if not x_ok or not y_ok or not 1 <= o.h <= 5:
             raise ValueError(f"{r}: wall {i} outside the allowed range: {o}")
     for i, q in enumerate(level.art):
         values = (q.duration_s, q.x, q.y, q.w, q.h, q.length, q.angle, *(q.color or ()))
@@ -138,7 +140,32 @@ def _multiplier(v: float) -> float:
     return 1 if v == 1 else v
 
 
-def _art_json(q: ArtWall, bpm: float) -> dict:
+def base_half_jump_beats(bpm: float, njs: float) -> float:
+    """The game's half jump duration in beats before the start-beat offset is applied."""
+    beat = 60.0 / bpm
+    hjd = 4.0
+    while njs * beat * hjd > 17.999:
+        hjd /= 2.0
+    return hjd
+
+
+# Walls that are only something to look at come into view this long before they reach the player;
+# at the distance of the notes they would pop up right beside the track.
+VIEW_S = 2.2
+
+
+def _view_offset(level: LevelData, bpm: float) -> float:
+    """Start-beat offset of the decorative walls, never a later start than the notes have."""
+    base = base_half_jump_beats(bpm, level.njs)
+    return round(max(VIEW_S * bpm / 60.0 - base, level.njs_offset), 3)
+
+
+def _beside_track(o: Obstacle) -> bool:
+    """Two lanes or more away from the notes: decoration, not something to dodge."""
+    return o.x + o.w <= -2 or o.x >= 6
+
+
+def _art_json(q: ArtWall, bpm: float, offset: float) -> dict:
     def num(v: float) -> float:
         return round(float(v), 3)
 
@@ -146,11 +173,12 @@ def _art_json(q: ArtWall, bpm: float) -> dict:
     if num(q.angle):
         custom["localRotation"] = [0, 0, num(q.angle)]
     custom["uninteractable"] = True
+    custom["noteJumpStartBeatOffset"] = offset
     if q.color is not None:
         custom["color"] = [*(num(c) for c in q.color), 1]
     animation: dict = {"dissolve": [[0, 0], [1, 0.12]]}
     if q.appear == "pop":
-        animation["scale"] = [[0.05, 1, 1, 0.25], [1, 1, 1, 0.42, "easeOutBack"]]
+        animation["scale"] = [[0.05, 1, 1, 0.12], [1, 1, 1, 0.3, "easeOutBack"]]
     custom["animation"] = animation
     return {"b": num(q.time_s * bpm / 60.0), "x": 0, "y": 0, "d": num(q.duration_s * bpm / 60.0),
             "w": 1, "h": 1, "customData": custom}
@@ -164,8 +192,12 @@ def _difficulty_json(level: LevelData, bpm: float, lights: Sequence[LightEvent],
     ordered = sorted(level.notes, key=lambda n: (n.beat, n.color, n.x, n.y))
     obstacles = [{"b": beat(o.time_s), "x": o.x, "y": o.y, "d": beat(o.duration_s), "w": o.w, "h": o.h}
                  for o in sorted(level.obstacles, key=lambda o: (o.time_s, o.x, o.y))]
-    if level.art:
-        obstacles += [_art_json(q, bpm) for q in sorted(level.art, key=lambda q: (q.time_s, q.x, q.y))]
+    if level.art:  # the map needs Noodle Extensions anyway: the plain walls beside the track gain too
+        offset = _view_offset(level, bpm)
+        for o in obstacles:
+            if _beside_track(Obstacle(0.0, 0.0, 0.0, 0.0, o["x"], o["y"], o["w"], o["h"])):
+                o["customData"] = {"noteJumpStartBeatOffset": offset}
+        obstacles += [_art_json(q, bpm, offset) for q in sorted(level.art, key=lambda q: (q.time_s, q.x, q.y))]
         obstacles.sort(key=lambda o: o["b"])
     return {
         "version": "3.3.0",

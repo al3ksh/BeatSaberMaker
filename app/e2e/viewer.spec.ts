@@ -31,6 +31,7 @@ async function launchViewerApp(customLevelsDir: string) {
       BSM_SKIP_ENGINE_PACK: "1",
       BSM_DISABLE_UPDATER: "1",
       BSM_MUTE_AUDIO: "1",
+      BSM_BSMANAGER_INSTANCES: path.join(tmp, "no-bsmanager"),
       BSM_ENGINE_CMD: process.execPath,
       BSM_ENGINE_ARGS: JSON.stringify([FAKE_ENGINE]),
       BSM_FAKE_DETECTED_CL: customLevelsDir,

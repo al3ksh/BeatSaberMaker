@@ -5,6 +5,7 @@ import { BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { isServableMap, type MapServer } from "./arcViewer";
 import { EngineError, EngineManager } from "./engineManager";
 import type { EnginePackInstaller } from "./enginePack";
+import { bsManagerInstancesDir, findGames, inspectGame } from "./game";
 import type { LibraryStore } from "./library";
 import type { AppLogger } from "./logger";
 import { readMapDensity } from "./mapDensity";
@@ -14,6 +15,7 @@ import { isSpotifyLink, searchSpotify } from "./spotify";
 import type { SettingsStore } from "./store";
 import type {
   EngineInfo,
+  Games,
   LibraryEntry,
   QueueEnqueueRequest,
   QueueItem,
@@ -246,6 +248,17 @@ export function registerIpcHandlers(deps: IpcDeps): void {
       await startQueueWhenReady(await enginePack.needsInstall(), next);
     }
     return next;
+  });
+
+  // Only reads: the engine is not started and no folder is made.
+  ipcMain.handle("bsm:getGames", async (): Promise<Games> => {
+    const { customLevels } = await settingsStore.load();
+    const candidates = [customLevels, cachedInfo?.detected_custom_levels ?? ""].filter(Boolean);
+    const games = await findGames(candidates, await bsManagerInstancesDir());
+    const current =
+      games.find((game) => game.customLevels === customLevels) ??
+      (await inspectGame(customLevels));
+    return { current, games };
   });
 
   ipcMain.handle("bsm:validateCustomLevels", async (_ev, folder: string) =>
